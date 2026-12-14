@@ -1,12 +1,10 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="ar">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Smart Café OS — Dashboard</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@300;400;500;600&family=Readex+Pro:wght@300;400&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/styles.css?v=4">
+  <title>Smart Café OS · لوحة إدارة الكافيه</title>
+  <link rel="stylesheet" href="/static/styles.css?v=10">
 </head>
 <body>
   <header class="topbar">
@@ -14,29 +12,129 @@
       <div class="logo" aria-hidden="true">☕</div>
       <div>
         <h1>Smart Café OS</h1>
-        <p class="tagline">An AI-Powered, Accessible, and Allergen-Safe Automated Café Experience</p>
+        <p class="tagline accent">مدير وردية ذكي: بيشوف الصالة، بيدير المخزون والطلبات، وبيرجعلك بالقرارات المهمة.</p>
       </div>
     </div>
     <div class="meta">
-      <span class="pill" id="source-pill">source: …</span>
-      <span class="muted" id="last-refresh">—</span>
-      <a class="btn ghost" href="/cashier" style="display:inline-flex;align-items:center;text-decoration:none">Cashier pickup</a>
-      <a class="btn ghost" href="/order?table=T1" style="display:inline-flex;align-items:center;text-decoration:none">Guest QR order</a>
-      <a class="btn ghost" href="/board" style="display:inline-flex;align-items:center;text-decoration:none">Pickup board</a>
-      <a class="btn ghost" href="/report" style="display:inline-flex;align-items:center;text-decoration:none">Daily report</a>
-      <button class="btn ghost" id="refresh-btn" type="button">Refresh</button>
+      <span class="pill" id="source-pill" hidden>…</span>
+      <span class="pill sim-pill" id="sim-pill" hidden>…</span>
+      <span class="pill day-pill" id="day-pill" hidden title="الوقت في الكافيه"></span>
+      <span class="muted" id="last-refresh" hidden>—</span>
+      <a class="btn ghost" href="/nfc/demo/T1" target="_blank" style="display:inline-flex;align-items:center;text-decoration:none">📱 منيو الطاولة</a>
+      <a class="btn ghost" href="/cashier" target="_blank" style="display:inline-flex;align-items:center;text-decoration:none">🧾 شاشة الكاشير</a>
+      <a class="btn ghost" href="/board" target="_blank" style="display:inline-flex;align-items:center;text-decoration:none">📺 شاشة الاستلام</a>
+      <a class="btn ghost" href="/report" target="_blank" style="display:inline-flex;align-items:center;text-decoration:none">📄 تقرير اليوم</a>
+      <button class="btn ghost" id="refresh-btn" type="button" hidden>Refresh</button>
     </div>
   </header>
 
-  <section class="stats" aria-label="Summary">
+  <section class="stats" aria-label="Summary" hidden>
+    <div class="stat" title="Guests who came in since opening (camera / seating count)"><span class="stat-label">Entrants · الداخلون</span><span class="stat-value" id="stat-entrants">–</span></div>
+    <div class="stat" title="Orders placed (not rejected) · still open"><span class="stat-label">Orders · الطلبات</span><span class="stat-value" id="stat-orders">–</span></div>
+    <div class="stat" title="Average minutes from order to ready"><span class="stat-label">Avg wait · متوسط الانتظار</span><span class="stat-value" id="stat-wait">–</span></div>
     <div class="stat"><span class="stat-label">Occupied tables</span><span class="stat-value" id="stat-occupied">–</span></div>
     <div class="stat"><span class="stat-label">Pending approvals</span><span class="stat-value" id="stat-pending">–</span></div>
-    <div class="stat"><span class="stat-label">Floor alerts</span><span class="stat-value" id="stat-alerts">–</span></div>
+    <div class="stat"><span class="stat-label">Floor alerts · التنبيهات</span><span class="stat-value" id="stat-alerts">–</span></div>
+    <div class="stat" title="Estimated milk used by served drinks"><span class="stat-label">Milk · الحليب</span><span class="stat-value" id="stat-milk">–</span></div>
+    <div class="stat" title="Share of arriving parties that placed an order"><span class="stat-label">Conversion · التحويل</span><span class="stat-value" id="stat-conv">–</span></div>
     <div class="stat"><span class="stat-label">Low / out of stock</span><span class="stat-value" id="stat-stock">–</span></div>
   </section>
 
   <main class="grid">
-    <section class="panel span-12 cashier" aria-labelledby="cashier-title">
+    <section class="panel span-12" aria-labelledby="ac-title">
+      <div class="panel-head"><h2 id="ac-title">🧠 غرفة عمليات الوكيل</h2>
+        <span class="muted small">هدف ← خطة ← قرار بسبب ← أداة ← موافقتك ← تقرير</span></div>
+      <div id="agentconsole"></div>
+    </section>
+    <section class="panel span-12" aria-labelledby="lk-title">
+      <div class="panel-head"><h2 id="lk-title">📊 الكافيه الآن</h2>
+        <span class="muted small">بتزيد مباشرة مع كل زبون وطلب</span></div>
+      <div id="livekpis"></div>
+    </section>
+    <section class="panel span-12" aria-labelledby="lp-title">
+      <div class="panel-head"><h2 id="lp-title">💡 لمبات الطاولات</h2>
+        <span class="muted small">لمبة صغيرة على كل طاولة بتبيّن حالتها للموظفين والزباين (نفسها بيونيتي وعلى الأردوينو)</span></div>
+      <div id="lamps"></div>
+    </section>
+    <section class="panel span-12" aria-labelledby="jr-title">
+      <div class="panel-head"><h2 id="jr-title">🎮 جرّب بنفسك: كون أنت الزبون</h2>
+        <span class="muted small">اختار شخصية وامشِ خطوة بخطوة: دخول، طاولة، NFC، طلب، بيجر، مغادرة، وبعدين شوف الوكيل</span></div>
+      <div id="journey"></div>
+    </section>
+    <section class="panel span-12" aria-labelledby="jc-title">
+      <div class="panel-head"><h2 id="jc-title">🛠️ أحداث سريعة للحكام</h2>
+        <span class="muted small">انسكاب، طلب غلط، عطل ثلاجة، حجز، بريك... وشوف الوكيل كيف بيتصرف</span></div>
+      <details><summary class="muted small" style="cursor:pointer">افتح الأدوات</summary><div id="judgectl"></div></details>
+    </section>
+    <section class="panel span-12" aria-labelledby="host-title">
+      <div class="panel-head"><h2 id="host-title">🪑 الاستقبال والموظفين</h2>
+        <span class="muted small">كل القرارات هون من الوكيل حسب وضع المقهى</span></div>
+      <div id="hostpanel"></div>
+    </section>
+    <section class="panel span-8" aria-labelledby="map-title">
+      <div class="panel-head">
+        <h2 id="map-title">🗺️ خريطة الصالة</h2>
+        <span class="muted small">اضغط على طاولة لتفاصيلها</span>
+      </div>
+      <div id="floor-banner"></div>
+      <div class="floormap" id="floormap"></div>
+      <div class="fm-legend" id="floor-legend" dir="rtl"></div>
+    </section>
+
+    <aside class="panel span-4 ticket" id="table-ticket" aria-live="polite"></aside>
+
+    <section class="panel span-12" aria-labelledby="cams-title">
+      <div class="panel-head">
+        <h2 id="cams-title">📹 الكاميرات</h2>
+        <span class="muted small">اختر الكاميرا، والأمر بيوصل Unity فوراً</span>
+      </div>
+      <div id="camview"></div>
+    </section>
+
+    <section class="panel span-12" aria-labelledby="vc-title">
+      <div class="panel-head">
+        <h2 id="vc-title">🎤 أوامر صوتية ومساعد</h2>
+        <span class="muted small">احكي الأمر بالعربي، أو اسأل سؤال</span>
+      </div>
+      <div id="voice"></div>
+    </section>
+
+    <section class="panel span-12" aria-labelledby="sa-title" hidden>
+      <div class="panel-head">
+        <h2 id="sa-title">Shift Agent <span class="muted" lang="ar">· 🧠 وكيل مدير الوردية</span></h2>
+        <span class="muted small">أعطه هدف، وهو بيخطط وبينفّذ، وبيوقف عندك للموافقة</span>
+      </div>
+      <div id="shiftagent"></div>
+    </section>
+
+    <section class="panel span-7" aria-labelledby="alerts-title">
+      <div class="panel-head">
+        <h2 id="alerts-title">🔔 نداءات الزبائن</h2>
+        <span class="muted" id="alerts-count"></span>
+      </div>
+      <div class="alerts" id="alerts"></div>
+    </section>
+
+    <section class="panel span-5" aria-labelledby="queue-title">
+      <div class="panel-head">
+        <h2 id="queue-title">✋ طلبات بانتظار الموافقة</h2>
+        <div class="tabs" role="tablist">
+          <button role="tab" class="tab active" data-tab="pending" aria-selected="true">Pending</button>
+          <button role="tab" class="tab" data-tab="history" aria-selected="false">History</button>
+        </div>
+      </div>
+      <div class="queue" id="queue"></div>
+    </section>
+
+    <section class="panel span-12" aria-labelledby="floor-title">
+      <div class="panel-head">
+        <h2 id="floor-title">🪑 تفاصيل الطاولات</h2>
+        <div class="legend" id="led-legend"></div>
+      </div>
+      <div class="tables" id="tables"></div>
+    </section>
+
+    <section class="panel span-12 cashier" aria-labelledby="cashier-title" hidden>
       <div class="panel-head">
         <h2 id="cashier-title">Cashier · AI Order Agent <span class="muted" lang="ar">· الكاشير والوكيل الذكي</span></h2>
         <span class="pill" id="agent-pill">agent: …</span>
@@ -66,26 +164,66 @@
       </div>
     </section>
 
-    <section class="panel span-8" aria-labelledby="floor-title">
-      <div class="panel-head">
-        <h2 id="floor-title">Floor &amp; Table Monitor</h2>
-        <div class="legend" id="led-legend"></div>
-      </div>
-      <div class="tables" id="tables"></div>
+    <section class="panel span-12" aria-labelledby="stock-title">
+      <div class="panel-head"><h2 id="stock-title">📦 المخزون والتوريد</h2>
+        <span class="muted small">كل طلب بينقّص المواد حسب الوصفة · الوكيل بيطلب من كل مورد بموعده · الطوارئ بموافقتك</span></div>
+      <div id="stockroom"></div>
     </section>
 
-    <section class="panel span-4" aria-labelledby="queue-title">
+    <section class="panel span-7" aria-labelledby="inv-title" hidden>
       <div class="panel-head">
-        <h2 id="queue-title">Approval Queue</h2>
-        <div class="tabs" role="tablist">
-          <button role="tab" class="tab active" data-tab="pending" aria-selected="true">Pending</button>
-          <button role="tab" class="tab" data-tab="history" aria-selected="false">History</button>
-        </div>
+        <h2 id="inv-title">Inventory <span class="muted" lang="ar">· المخزون والتغطية</span></h2>
+        <span class="muted" id="inv-meta"></span>
       </div>
-      <div class="queue" id="queue"></div>
+      <div class="toolbar">
+        <select id="inv-filter" aria-label="Show">
+          <option value="short">Low &amp; out only</option><option value="">All items</option>
+        </select>
+        <span class="muted small" id="inv-basis"></span>
+      </div>
+      <div class="table-wrap inv-wrap">
+        <table class="menu inv">
+          <thead><tr><th>Item</th><th class="num">Stock</th><th class="num">Sold today</th><th class="num">Per day</th>
+            <th>Coverage · التغطية</th><th>On order · ETA</th></tr></thead>
+          <tbody id="inv-body"></tbody>
+        </table>
+      </div>
     </section>
 
-    <section class="panel span-7" aria-labelledby="vision-title">
+    <section class="panel span-5" aria-labelledby="po-title" hidden>
+      <div class="panel-head">
+        <h2 id="po-title">Purchase orders <span class="muted" lang="ar">· طلبيات الشراء</span></h2>
+        <button class="btn ghost small" id="po-draft-btn" type="button">Draft for low items</button>
+      </div>
+      <div class="pos" id="pos"></div>
+    </section>
+
+    <section class="panel span-6" aria-labelledby="lost-title">
+      <div class="panel-head">
+        <h2 id="lost-title">👜 الأغراض المنسية</h2>
+        <span class="muted" id="lost-count"></span>
+      </div>
+      <div class="table-wrap">
+        <table class="menu lost">
+          <thead><tr><th>Detected</th><th>Table</th><th>Item</th><th>Status</th><th></th></tr></thead>
+          <tbody id="lost-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel span-6" aria-labelledby="dec-title">
+      <div class="panel-head">
+        <h2 id="dec-title">📜 سجل القرارات</h2>
+        <select id="dec-filter" aria-label="Filter decisions">
+          <option value="">الكل</option><option value="shift_agent">الوكيل</option><option value="rules">قواعد الطلبات</option>
+          <option value="day">تشغيل اليوم</option><option value="purchasing">المشتريات</option>
+          <option value="risk:high">حساسة</option><option value="risk:medium">متوسطة</option>
+        </select>
+      </div>
+      <ol class="decisions" id="decisions"></ol>
+    </section>
+
+    <section class="panel span-7" aria-labelledby="vision-title" hidden>
       <div class="panel-head">
         <h2 id="vision-title">AI Vision · Camera Preview</h2>
         <div class="legend" id="vision-legend"></div>
@@ -104,22 +242,22 @@
     </section>
 
     <section class="panel span-5" aria-labelledby="log-title">
-      <div class="panel-head"><h2 id="log-title">Activity Log</h2></div>
+      <div class="panel-head"><h2 id="log-title">🕘 سجل النشاط</h2></div>
       <ol class="log" id="log"></ol>
     </section>
 
     <section class="panel span-12" aria-labelledby="menu-title">
       <div class="panel-head">
-        <h2 id="menu-title">Menu &amp; Inventory</h2>
+        <h2 id="menu-title">📋 المنيو</h2>
         <span class="muted" id="menu-count"></span>
       </div>
       <div class="toolbar">
-        <input type="search" id="f-search" placeholder="Search name or code…" aria-label="Search menu">
-        <select id="f-category" aria-label="Category"><option value="">All categories</option></select>
+        <input type="search" id="f-search" placeholder="ابحث عن صنف…" aria-label="Search menu">
+        <select id="f-category" aria-label="Category"><option value="">كل الفئات</option></select>
         <select id="f-stock" aria-label="Stock status">
-          <option value="">All stock</option><option>OK</option><option>LOW</option><option>OUT</option>
+          <option value="">كل الحالات</option><option value="OK">متوفر</option><option value="LOW">منخفض</option><option value="OUT">نفد</option>
         </select>
-        <select id="f-allergen" aria-label="Exclude allergen"><option value="">Exclude allergen…</option></select>
+        <select id="f-allergen" aria-label="Exclude allergen"><option value="">استثني مسبب حساسية…</option></select>
       </div>
       <div class="table-wrap">
         <table class="menu">
@@ -138,7 +276,25 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="/static/api.js?v=4"></script>
-  <script src="/static/app.js?v=4"></script>
+  <script src="/static/api.js?v=8"></script>
+  <script src="/static/live.js?v=6"></script>
+  <script src="/static/floormap.js?v=2"></script>
+  <script src="/static/camview.js?v=6"></script>
+  <script src="/static/app.js?v=10"></script>
+  <script>CamView.mount(document.getElementById("camview"));</script>
+  <script src="/static/agentconsole.js?v=2"></script>
+  <script>AgentConsole.mount(document.getElementById("agentconsole"));</script>
+  <script src="/static/voice.js?v=1"></script>
+  <script>Voice.mount(document.getElementById("voice"));</script>
+  <script src="/static/ops.js?v=6"></script>
+  <script src="/static/journey.js?v=5"></script>
+  <script src="/static/lamps.js?v=3"></script>
+  <script>TableLamps.mount(document.getElementById("lamps"));</script>
+  <script>Journey.mount(document.getElementById("journey"));</script>
+  <script>LiveOps.mountKpis(document.getElementById("livekpis")); LiveOps.mountJudge(document.getElementById("judgectl")); LiveOps.mountHost(document.getElementById("hostpanel"));</script>
+  <script src="/static/stock.js?v=3"></script>
+  <script>StockRoom.mount(document.getElementById("stockroom"));</script>
+  <script src="/static/slider.js?v=7"></script>
+  <script>Slider.build();</script>
 </body>
 </html>

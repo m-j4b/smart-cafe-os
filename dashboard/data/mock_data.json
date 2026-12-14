@@ -1,87 +1,513 @@
 {
-  "_note": "Mock source for Phase 1. Menu, prices, stock and allergens come from coffeehouse_menu_short.xlsx; this file only holds live-floor data (tables, orders, vision). Replace with smart_cafe.db / YOLO output later via the adapter layer.",
+  "_note": "Mock source for Phase 1. Menu, prices, stock and allergens come from coffeehouse_menu_short.xlsx; this file only holds live-floor data (tables, orders, vision). Replace with smart_cafe.db / YOLO output later via the adapter layer. Tables T1-T14 match the Unity cafe (Cafe_v2): T10-T13 terrace, wheelchair slots at T3 and T9.",
   "qr_orders": [
-    {"table_id": "T6", "items": [{"item_code": "americano_m_hot", "qty": 1}, {"item_code": "water_still_std_cold", "qty": 2}],
-     "prep_status": "preparing", "note": "Demo QR order"},
-    {"table_id": "T4", "items": [{"item_code": "green_tea_m_hot", "qty": 2}, {"item_code": "cookie_choc_chip_std_room", "qty": 1}],
-     "prep_status": "almost_ready", "note": "Demo QR order"}
+    {
+      "table_id": "T6",
+      "items": [
+        {
+          "item_code": "americano_m_hot",
+          "qty": 1
+        },
+        {
+          "item_code": "water_still_std_cold",
+          "qty": 2
+        }
+      ],
+      "prep_status": "preparing",
+      "note": "Demo QR order"
+    },
+    {
+      "table_id": "T4",
+      "items": [
+        {
+          "item_code": "green_tea_m_hot",
+          "qty": 2
+        },
+        {
+          "item_code": "cookie_choc_chip_std_room",
+          "qty": 1
+        }
+      ],
+      "prep_status": "almost_ready",
+      "note": "Demo QR order"
+    }
   ],
   "prep_minutes": {
     "_note": "Minutes to make one item, by menu category_en. Used for the guest's estimated ready time.",
-    "Hot Coffee": 3, "Iced Coffee": 3, "Blended & Frappe": 4, "Tea & Hot Drinks": 2,
-    "Juices & Smoothies": 4, "Cold Drinks & Refreshers": 1, "Kids Corner": 2,
-    "Pastries & Sweets": 2, "Sandwiches & Salads": 5, "Cakes & Desserts": 2,
-    "default": 3, "per_extra_item": 1, "staff": 2
+    "Hot Coffee": 3,
+    "Iced Coffee": 3,
+    "Blended & Frappe": 4,
+    "Tea & Hot Drinks": 2,
+    "Juices & Smoothies": 4,
+    "Cold Drinks & Refreshers": 1,
+    "Kids Corner": 2,
+    "Pastries & Sweets": 2,
+    "Sandwiches & Salads": 5,
+    "Cakes & Desserts": 2,
+    "default": 3,
+    "per_extra_item": 1,
+    "staff": 2
   },
   "rules": {
     "max_total_jod": 15.0,
-    "max_auto_discount": 0.10,
+    "max_auto_discount": 0.1,
     "deplete_stock_at": 0
   },
   "led_map": {
-    "Clean":          {"color": "green",  "hex": "#22c55e", "blink": false},
-    "Occupied":       {"color": "blue",   "hex": "#3b82f6", "blink": false},
-    "Needs Cleaning": {"color": "amber",  "hex": "#f59e0b", "blink": false},
-    "Spill Alert":    {"color": "red",    "hex": "#ef4444", "blink": true},
-    "Left Behind":    {"color": "purple", "hex": "#a855f7", "blink": true}
+    "Clean": {
+      "color": "green",
+      "hex": "#22c55e",
+      "blink": false
+    },
+    "Occupied": {
+      "color": "blue",
+      "hex": "#3b82f6",
+      "blink": false
+    },
+    "Needs Cleaning": {
+      "color": "amber",
+      "hex": "#f59e0b",
+      "blink": false
+    },
+    "Spill Alert": {
+      "color": "red",
+      "hex": "#ef4444",
+      "blink": true
+    },
+    "Left Behind": {
+      "color": "purple",
+      "hex": "#a855f7",
+      "blink": true
+    }
   },
   "tables": [
-    {"table_id": "T1", "seats": 2, "state": "Occupied", "guests": 2,
-     "accessibility": ["wheelchair_accessible"], "guest_needs": [], "declared_allergies": [],
-     "active_order_id": "O-1001"},
-    {"table_id": "T2", "seats": 2, "state": "Needs Cleaning", "guests": 0,
-     "accessibility": [], "guest_needs": [], "declared_allergies": [],
-     "active_order_id": null},
-    {"table_id": "T3", "seats": 4, "state": "Occupied", "guests": 3,
-     "accessibility": ["high_chair"], "guest_needs": ["child_seat"], "declared_allergies": ["Tree nuts"],
-     "active_order_id": "O-1002"},
-    {"table_id": "T4", "seats": 4, "state": "Clean", "guests": 0,
-     "accessibility": ["wheelchair_accessible", "near_entrance"], "guest_needs": [], "declared_allergies": [],
-     "active_order_id": null},
-    {"table_id": "T5", "seats": 6, "state": "Spill Alert", "guests": 4,
-     "accessibility": [], "guest_needs": [], "declared_allergies": [],
-     "active_order_id": "O-1003"},
-    {"table_id": "T6", "seats": 8, "state": "Left Behind", "guests": 0,
-     "accessibility": [], "guest_needs": [], "declared_allergies": [],
-     "active_order_id": null, "left_behind": {"object": "cell phone", "detected_at": "2026-12-07T10:41:00"}}
+    {
+      "table_id": "T1",
+      "seats": 2,
+      "state": "Occupied",
+      "guests": 2,
+      "accessibility": [],
+      "guest_needs": [],
+      "declared_allergies": [],
+      "active_order_id": "O-1001"
+    },
+    {
+      "table_id": "T2",
+      "seats": 4,
+      "state": "Needs Cleaning",
+      "guests": 0,
+      "accessibility": [],
+      "guest_needs": [],
+      "declared_allergies": [],
+      "active_order_id": null
+    },
+    {
+      "table_id": "T3",
+      "seats": 2,
+      "state": "Occupied",
+      "guests": 2,
+      "accessibility": [
+        "wheelchair_accessible",
+        "high_chair"
+      ],
+      "guest_needs": [
+        "child_seat"
+      ],
+      "declared_allergies": [
+        "Tree nuts"
+      ],
+      "active_order_id": "O-1002"
+    },
+    {
+      "table_id": "T4",
+      "seats": 4,
+      "state": "Clean",
+      "guests": 0,
+      "accessibility": [],
+      "guest_needs": [],
+      "declared_allergies": [],
+      "active_order_id": null
+    },
+    {
+      "table_id": "T5",
+      "seats": 2,
+      "state": "Spill Alert",
+      "guests": 2,
+      "accessibility": [],
+      "guest_needs": [],
+      "declared_allergies": [],
+      "active_order_id": "O-1003"
+    },
+    {
+      "table_id": "T6",
+      "seats": 4,
+      "state": "Left Behind",
+      "guests": 0,
+      "accessibility": [],
+      "guest_needs": [],
+      "declared_allergies": [],
+      "active_order_id": null,
+      "left_behind": {
+        "object": "cell phone",
+        "detected_at": "2026-12-07T10:41:00"
+      }
+    },
+    {
+      "table_id": "T7",
+      "state": "Clean",
+      "guests": 0,
+      "guest_needs": [],
+      "declared_allergies": [],
+      "active_order_id": null,
+      "seats": 2,
+      "accessibility": []
+    },
+    {
+      "table_id": "T8",
+      "state": "Clean",
+      "guests": 0,
+      "guest_needs": [],
+      "declared_allergies": [],
+      "active_order_id": null,
+      "seats": 10,
+      "accessibility": [
+        "near_entrance"
+      ]
+    },
+    {
+      "table_id": "T9",
+      "state": "Clean",
+      "guests": 0,
+      "guest_needs": [],
+      "declared_allergies": [],
+      "active_order_id": null,
+      "seats": 8,
+      "accessibility": [
+        "wheelchair_accessible",
+        "near_entrance"
+      ]
+    },
+    {
+      "table_id": "T10",
+      "state": "Clean",
+      "guests": 0,
+      "guest_needs": [],
+      "declared_allergies": [],
+      "active_order_id": null,
+      "seats": 2,
+      "accessibility": [
+        "terrace"
+      ]
+    },
+    {
+      "table_id": "T11",
+      "state": "Clean",
+      "guests": 0,
+      "guest_needs": [],
+      "declared_allergies": [],
+      "active_order_id": null,
+      "seats": 2,
+      "accessibility": [
+        "terrace"
+      ]
+    },
+    {
+      "table_id": "T12",
+      "state": "Clean",
+      "guests": 0,
+      "guest_needs": [],
+      "declared_allergies": [],
+      "active_order_id": null,
+      "seats": 2,
+      "accessibility": [
+        "terrace"
+      ]
+    },
+    {
+      "table_id": "T13",
+      "state": "Clean",
+      "guests": 0,
+      "guest_needs": [],
+      "declared_allergies": [],
+      "active_order_id": null,
+      "seats": 2,
+      "accessibility": [
+        "terrace"
+      ]
+    },
+    {
+      "table_id": "T14",
+      "state": "Clean",
+      "guests": 0,
+      "guest_needs": [],
+      "declared_allergies": [],
+      "active_order_id": null,
+      "seats": 4,
+      "accessibility": []
+    }
   ],
   "orders": [
-    {"order_id": "O-1001", "table_id": "T1", "created_at": "2026-12-07T10:32:00", "discount_pct": 0,
-     "items": [{"item_code": "iced_latte_m_iced", "qty": 1}, {"item_code": "water_still_std_cold", "qty": 1}],
-     "status": "pending"},
-    {"order_id": "O-1002", "table_id": "T3", "created_at": "2026-12-07T10:35:00", "discount_pct": 0,
-     "items": [{"item_code": "latte_m_hot", "qty": 2}, {"item_code": "kunafa_nabulsia_std_warm", "qty": 1},
-               {"item_code": "cookie_choc_chip_std_room", "qty": 1}],
-     "status": "pending"},
-    {"order_id": "O-1003", "table_id": "T5", "created_at": "2026-12-07T10:38:00", "discount_pct": 0.15,
-     "items": [{"item_code": "club_sandwich_std_warm", "qty": 3}, {"item_code": "turkey_cheese_sandwich_std_warm", "qty": 2},
-               {"item_code": "cappuccino_m_hot", "qty": 3}, {"item_code": "water_still_std_cold", "qty": 4}],
-     "status": "pending"}
+    {
+      "order_id": "O-1001",
+      "table_id": "T1",
+      "created_at": "2026-12-07T10:32:00",
+      "discount_pct": 0,
+      "items": [
+        {
+          "item_code": "iced_latte_m_iced",
+          "qty": 1
+        },
+        {
+          "item_code": "water_still_std_cold",
+          "qty": 1
+        }
+      ],
+      "status": "pending"
+    },
+    {
+      "order_id": "O-1002",
+      "table_id": "T3",
+      "created_at": "2026-12-07T10:35:00",
+      "discount_pct": 0,
+      "items": [
+        {
+          "item_code": "latte_m_hot",
+          "qty": 2
+        },
+        {
+          "item_code": "kunafa_nabulsia_std_warm",
+          "qty": 1
+        },
+        {
+          "item_code": "cookie_choc_chip_std_room",
+          "qty": 1
+        }
+      ],
+      "status": "pending"
+    },
+    {
+      "order_id": "O-1003",
+      "table_id": "T5",
+      "created_at": "2026-12-07T10:38:00",
+      "discount_pct": 0.15,
+      "items": [
+        {
+          "item_code": "club_sandwich_std_warm",
+          "qty": 3
+        },
+        {
+          "item_code": "turkey_cheese_sandwich_std_warm",
+          "qty": 2
+        },
+        {
+          "item_code": "cappuccino_m_hot",
+          "qty": 3
+        },
+        {
+          "item_code": "water_still_std_cold",
+          "qty": 4
+        }
+      ],
+      "status": "pending"
+    }
   ],
   "vision": {
     "source": "mock",
     "camera": "cam1",
-    "frame": {"width": 1280, "height": 720},
+    "frame": {
+      "width": 1280,
+      "height": 720
+    },
     "timestamp": "2026-12-07T10:42:00",
     "model": "placeholder (Blender/YOLO pipeline pending)",
     "detections": [
-      {"class": "table",  "conf": 0.91, "bbox": [0.06, 0.18, 0.22, 0.38], "table_id": "T1"},
-      {"class": "table",  "conf": 0.89, "bbox": [0.38, 0.18, 0.54, 0.38], "table_id": "T2"},
-      {"class": "table",  "conf": 0.93, "bbox": [0.70, 0.18, 0.90, 0.38], "table_id": "T3"},
-      {"class": "table",  "conf": 0.88, "bbox": [0.05, 0.55, 0.24, 0.80], "table_id": "T4"},
-      {"class": "table",  "conf": 0.94, "bbox": [0.36, 0.55, 0.62, 0.80], "table_id": "T5"},
-      {"class": "table",  "conf": 0.90, "bbox": [0.70, 0.55, 0.95, 0.80], "table_id": "T6"},
-      {"class": "person", "conf": 0.86, "bbox": [0.03, 0.12, 0.09, 0.42], "table_id": "T1"},
-      {"class": "person", "conf": 0.84, "bbox": [0.19, 0.12, 0.25, 0.42], "table_id": "T1"},
-      {"class": "person", "conf": 0.81, "bbox": [0.66, 0.10, 0.72, 0.42], "table_id": "T3"},
-      {"class": "person", "conf": 0.79, "bbox": [0.86, 0.10, 0.92, 0.42], "table_id": "T3"},
-      {"class": "person", "conf": 0.72, "bbox": [0.77, 0.06, 0.82, 0.22], "table_id": "T3"},
-      {"class": "person", "conf": 0.88, "bbox": [0.33, 0.48, 0.39, 0.85], "table_id": "T5"},
-      {"class": "person", "conf": 0.87, "bbox": [0.59, 0.48, 0.65, 0.85], "table_id": "T5"},
-      {"class": "person", "conf": 0.80, "bbox": [0.43, 0.42, 0.49, 0.57], "table_id": "T5"},
-      {"class": "person", "conf": 0.78, "bbox": [0.50, 0.80, 0.56, 0.98], "table_id": "T5"},
-      {"class": "spill",  "conf": 0.66, "bbox": [0.45, 0.62, 0.52, 0.70], "table_id": "T5"},
-      {"class": "cell phone", "conf": 0.71, "bbox": [0.80, 0.62, 0.83, 0.66], "table_id": "T6"}
+      {
+        "class": "table",
+        "conf": 0.91,
+        "bbox": [
+          0.06,
+          0.18,
+          0.22,
+          0.38
+        ],
+        "table_id": "T1"
+      },
+      {
+        "class": "table",
+        "conf": 0.89,
+        "bbox": [
+          0.38,
+          0.18,
+          0.54,
+          0.38
+        ],
+        "table_id": "T2"
+      },
+      {
+        "class": "table",
+        "conf": 0.93,
+        "bbox": [
+          0.7,
+          0.18,
+          0.9,
+          0.38
+        ],
+        "table_id": "T3"
+      },
+      {
+        "class": "table",
+        "conf": 0.88,
+        "bbox": [
+          0.05,
+          0.55,
+          0.24,
+          0.8
+        ],
+        "table_id": "T4"
+      },
+      {
+        "class": "table",
+        "conf": 0.94,
+        "bbox": [
+          0.36,
+          0.55,
+          0.62,
+          0.8
+        ],
+        "table_id": "T5"
+      },
+      {
+        "class": "table",
+        "conf": 0.9,
+        "bbox": [
+          0.7,
+          0.55,
+          0.95,
+          0.8
+        ],
+        "table_id": "T6"
+      },
+      {
+        "class": "person",
+        "conf": 0.86,
+        "bbox": [
+          0.03,
+          0.12,
+          0.09,
+          0.42
+        ],
+        "table_id": "T1"
+      },
+      {
+        "class": "person",
+        "conf": 0.84,
+        "bbox": [
+          0.19,
+          0.12,
+          0.25,
+          0.42
+        ],
+        "table_id": "T1"
+      },
+      {
+        "class": "person",
+        "conf": 0.81,
+        "bbox": [
+          0.66,
+          0.1,
+          0.72,
+          0.42
+        ],
+        "table_id": "T3"
+      },
+      {
+        "class": "person",
+        "conf": 0.79,
+        "bbox": [
+          0.86,
+          0.1,
+          0.92,
+          0.42
+        ],
+        "table_id": "T3"
+      },
+      {
+        "class": "person",
+        "conf": 0.72,
+        "bbox": [
+          0.77,
+          0.06,
+          0.82,
+          0.22
+        ],
+        "table_id": "T3"
+      },
+      {
+        "class": "person",
+        "conf": 0.88,
+        "bbox": [
+          0.33,
+          0.48,
+          0.39,
+          0.85
+        ],
+        "table_id": "T5"
+      },
+      {
+        "class": "person",
+        "conf": 0.87,
+        "bbox": [
+          0.59,
+          0.48,
+          0.65,
+          0.85
+        ],
+        "table_id": "T5"
+      },
+      {
+        "class": "person",
+        "conf": 0.8,
+        "bbox": [
+          0.43,
+          0.42,
+          0.49,
+          0.57
+        ],
+        "table_id": "T5"
+      },
+      {
+        "class": "person",
+        "conf": 0.78,
+        "bbox": [
+          0.5,
+          0.8,
+          0.56,
+          0.98
+        ],
+        "table_id": "T5"
+      },
+      {
+        "class": "spill",
+        "conf": 0.66,
+        "bbox": [
+          0.45,
+          0.62,
+          0.52,
+          0.7
+        ],
+        "table_id": "T5"
+      },
+      {
+        "class": "cell phone",
+        "conf": 0.71,
+        "bbox": [
+          0.8,
+          0.62,
+          0.83,
+          0.66
+        ],
+        "table_id": "T6"
+      }
     ]
   }
 }

@@ -1,0 +1,28 @@
+{
+  "vision": {
+    "fps": 3,
+    "vote_frames": 5,
+    "occupied_min_seconds": 20,
+    "min_confidence": 0.6
+  },
+  "tables": {
+    "dirty_sla_minutes": 5,
+    "session_end_after_empty_minutes": 7
+  },
+  "items": {
+    "unattended_minutes": 5,
+    "void_window_minutes": 3
+  },
+  "staff": {
+    "break_threshold_minutes": 3,
+    "absence_monitoring": false
+  },
+  "inventory": {
+    "low_cover_threshold": 1.2,
+    "supplier_grace_minutes": 60
+  },
+  "offers": {
+    "min_margin_pct": 30,
+    "max_discount_no_approval_pct": 10
+  }
+}

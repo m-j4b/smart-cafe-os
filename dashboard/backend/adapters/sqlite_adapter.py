@@ -114,7 +114,7 @@ class SqliteAdapter(DataAdapter):
     def set_prep_status(self, order_id, status):
         raise NotSupported("The pickup flow is not wired to smart_cafe.db yet")
 
-    def set_table_state(self, table_id, state):
+    def set_table_state(self, table_id, state, by="staff"):
         raise NotSupported("Table state changes are not wired to smart_cafe.db yet")
 
     def decide(self, approval_id, decision, note=""):

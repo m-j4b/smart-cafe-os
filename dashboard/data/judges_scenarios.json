@@ -1,0 +1,420 @@
+{
+  "_note": "Scenarios and personas for the Judges Control Panel (/judges). The server sends a command to Unity; Unity answers with the events listed in demo_events. With no Unity connected the server plays demo_events itself. See unity_contract.md.",
+  "demo": {
+    "first_event_delay_s": 1.5,
+    "between_events_s": 1.2,
+    "unity_ack_timeout_s": 4
+  },
+  "scenarios": [
+    {
+      "id": "drink_spill",
+      "icon": "🥤",
+      "title_ar": "انسكاب مشروب",
+      "title_en": "Drink spill",
+      "description_ar": "زبون يسكب مشروبه على الطاولة. الكاميرا تكتشف الانسكاب، الطاولة تتحول لإنذار أحمر ويُرسَل عامل تنظيف.",
+      "default_table": "T2",
+      "demo_events": [
+        {
+          "event": "spill_detected",
+          "payload": {
+            "object": "coffee cup",
+            "severity": "medium",
+            "conf": 0.87
+          }
+        }
+      ]
+    },
+    {
+      "id": "lost_bag",
+      "icon": "👜",
+      "title_ar": "حقيبة منسية",
+      "title_en": "Lost bag",
+      "description_ar": "الزبون يغادر وينسى حقيبته. النظام يسجّل الغرض المنسي ويضيء الطاولة بالبنفسجي لتنبيه الموظفين.",
+      "default_table": "T4",
+      "demo_events": [
+        {
+          "event": "guest_left",
+          "payload": {}
+        },
+        {
+          "event": "item_left_behind",
+          "payload": {
+            "object": "handbag",
+            "conf": 0.82
+          }
+        }
+      ]
+    },
+    {
+      "id": "customer_seated",
+      "icon": "🪑",
+      "title_ar": "زبون يجلس ويطلب",
+      "title_en": "Customer takes a seat",
+      "description_ar": "الشخصية المختارة تدخل وتجلس على الطاولة ثم تطلب. الطلب يمر على الوكيل الذكي وقواعد الحساسية والموافقات.",
+      "default_table": "T4",
+      "demo_events": [
+        {
+          "event": "guest_seated",
+          "payload": {}
+        },
+        {
+          "event": "order_placed",
+          "payload": {}
+        }
+      ]
+    },
+    {
+      "id": "wheelchair_door",
+      "icon": "♿",
+      "title_ar": "زبون على كرسي متحرك عند الباب",
+      "title_en": "Wheelchair user at the door",
+      "description_ar": "كاميرا الباب ترصد زبوناً على كرسي متحرك. الوكيل يحجز طاولة مهيأة، ينبّه موظفاً للاستقبال، ثم يجلس الزبون ويطلب.",
+      "default_table": null,
+      "demo_events": [
+        {
+          "event": "door_event",
+          "payload": {
+            "wheelchair": true,
+            "guests": 2,
+            "camera": "door_cam",
+            "conf": 0.9
+          }
+        },
+        {
+          "event": "guest_seated",
+          "payload": {
+            "needs": [
+              "wheelchair_accessible"
+            ]
+          }
+        },
+        {
+          "event": "order_placed",
+          "payload": {}
+        }
+      ]
+    },
+    {
+      "id": "call_waiter",
+      "icon": "🙋",
+      "title_ar": "استدعاء النادل",
+      "title_en": "Call the waiter",
+      "description_ar": "زبون يرفع يده (أو يضغط الزر في صفحة الطاولة). تظهر بطاقة تنبيه للموظفين مع زر «تم».",
+      "default_table": "T3",
+      "demo_events": [
+        {
+          "event": "call_staff",
+          "payload": {
+            "reason": "water",
+            "gesture": "raised_hand",
+            "camera": "table_cam"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bill_request",
+      "icon": "🧾",
+      "title_ar": "طلب الحساب",
+      "title_en": "Request the bill",
+      "description_ar": "الزبون يطلب الحساب. النظام يجمع الفاتورة المفتوحة للطاولة ويُظهر بطاقة للموظف بالمبلغ.",
+      "default_table": "T1",
+      "demo_events": [
+        {
+          "event": "bill_requested",
+          "payload": {
+            "gesture": "bill",
+            "camera": "table_cam"
+          }
+        }
+      ]
+    },
+    {
+      "id": "supplier_delivery",
+      "icon": "🚚",
+      "title_ar": "وصول شحنة المورّد",
+      "title_en": "Supplier delivery",
+      "description_ar": "شاحنة المورّد تصل وتُفرَّغ الصناديق. المخزون يتحدّث مباشرة والأصناف النافدة ترجع متوفرة.",
+      "default_table": null,
+      "demo_events": [
+        {
+          "event": "delivery_arrived",
+          "payload": {
+            "supplier": "Amman Fresh Supplies",
+            "items": [
+              {
+                "item_code": "mocha_m_hot",
+                "qty": 12
+              },
+              {
+                "item_code": "latte_m_hot",
+                "qty": 10
+              },
+              {
+                "item_code": "cappuccino_m_hot",
+                "qty": 10
+              },
+              {
+                "item_code": "iced_latte_m_iced",
+                "qty": 8
+              },
+              {
+                "item_code": "halloumi_sandwich_std_warm",
+                "qty": 6
+              },
+              {
+                "item_code": "kunafa_nabulsia_std_warm",
+                "qty": 6
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "guest_arrive",
+      "icon": "🚶",
+      "title_ar": "زبون يدخل ويجلس",
+      "title_en": "Guest walks in and sits",
+      "description_ar": "الشخصية المختارة تدخل وتقعد على الطاولة المختارة وبتستنى: الطلب والنداء والفاتورة بأزرار الحكم.",
+      "default_table": "T5",
+      "demo_events": [
+        {
+          "event": "customer_entered",
+          "payload": {
+            "camera": "door_cam"
+          }
+        },
+        {
+          "event": "guest_seated",
+          "payload": {}
+        }
+      ]
+    },
+    {
+      "id": "guest_order",
+      "icon": "🧾",
+      "title_ar": "الزبون يطلب",
+      "title_en": "Guest orders",
+      "description_ar": "الزبون القاعد على الطاولة بيطلب أوردر الشخصية (بيمر على الحساسية والموافقات والمطبخ).",
+      "default_table": "T5",
+      "demo_events": [
+        {
+          "event": "order_placed",
+          "payload": {}
+        }
+      ]
+    },
+    {
+      "id": "guest_leave",
+      "icon": "👋",
+      "title_ar": "الزبون يغادر",
+      "title_en": "Guest leaves",
+      "description_ar": "الزبون بيقوم ويطلع، والطاولة بتصير بدها تنظيف.",
+      "default_table": "T5",
+      "demo_events": [
+        {
+          "event": "guest_left",
+          "payload": {}
+        }
+      ]
+    },
+    {
+      "id": "waitlist_group",
+      "icon": "📟",
+      "title_ar": "مجموعة بدون طاولة (انتظار)",
+      "title_en": "Group waits for a table",
+      "description_ar": "مجموعة بتوصل والصالة فل: بتاخذ بيجر طاولة، والوكيل بيرن عليه أول ما تفضى طاولة مناسبة.",
+      "default_table": null,
+      "demo_events": []
+    }
+  ],
+  "personas": [
+    {
+      "id": "regular",
+      "emoji": "🧔",
+      "name_ar": "أبو أحمد (زبون دائم)",
+      "name_en": "Abu Ahmad, regular",
+      "description_ar": "شخص واحد، طلب بسيط، يوافق عليه النظام تلقائياً.",
+      "guests": 1,
+      "needs": [],
+      "allergies": [],
+      "order_text": "طاولة {table}: أمريكانو واحد وكرواسون جبنة",
+      "items": [
+        {
+          "item_code": "americano_m_hot",
+          "qty": 1
+        },
+        {
+          "item_code": "croissant_cheese_std_warm",
+          "qty": 1
+        }
+      ]
+    },
+    {
+      "id": "family_nut_allergy",
+      "emoji": "👨‍👩‍👧",
+      "name_ar": "عائلة مع طفلة عندها حساسية مكسرات",
+      "name_en": "Family, child with nut allergy",
+      "description_ar": "3 أشخاص، يطلبون كنافة فيها مكسرات، فيذهب الطلب لقائمة الموافقة البشرية.",
+      "guests": 3,
+      "needs": [
+        "child_seat"
+      ],
+      "allergies": [
+        "Tree nuts"
+      ],
+      "order_text": "طاولة {table}: 2 لاتيه وكنافة وكوكيز، في بنت عمرها 8 سنين عندها حساسية مكسرات",
+      "items": [
+        {
+          "item_code": "latte_m_hot",
+          "qty": 2
+        },
+        {
+          "item_code": "kunafa_nabulsia_std_warm",
+          "qty": 1
+        },
+        {
+          "item_code": "cookie_choc_chip_std_room",
+          "qty": 1
+        }
+      ]
+    },
+    {
+      "id": "wheelchair_guest",
+      "emoji": "♿",
+      "name_ar": "زبونة على كرسي متحرك",
+      "name_en": "Guest using a wheelchair",
+      "description_ar": "تحتاج طاولة مهيأة. يُسجَّل احتياجها على الطاولة ويظهر في لوحة التحكم.",
+      "guests": 2,
+      "needs": [
+        "wheelchair_accessible"
+      ],
+      "allergies": [],
+      "order_text": "طاولة {table}: 2 شاي أخضر وبراوني",
+      "items": [
+        {
+          "item_code": "green_tea_m_hot",
+          "qty": 2
+        },
+        {
+          "item_code": "brownie_std_warm",
+          "qty": 1
+        }
+      ]
+    },
+    {
+      "id": "student_group",
+      "emoji": "🎓",
+      "name_ar": "مجموعة طلاب",
+      "name_en": "Student group",
+      "description_ar": "5 أشخاص وطلب كبير يتجاوز سقف المبلغ، فيحتاج موافقة المدير.",
+      "guests": 5,
+      "needs": [],
+      "allergies": [],
+      "order_text": "T{table_no}: 4 club sandwiches, 3 cappuccinos and 5 waters",
+      "items": [
+        {
+          "item_code": "club_sandwich_std_warm",
+          "qty": 4
+        },
+        {
+          "item_code": "cappuccino_m_hot",
+          "qty": 3
+        },
+        {
+          "item_code": "water_still_std_cold",
+          "qty": 5
+        }
+      ]
+    },
+    {
+      "id": "tourist",
+      "emoji": "🧳",
+      "name_ar": "سائحة تتكلم إنجليزي",
+      "name_en": "English-speaking tourist",
+      "description_ar": "تطلب بالإنجليزي، والوكيل يفهم الطلب ويحوّله لأصناف المنيو.",
+      "guests": 1,
+      "needs": [],
+      "allergies": [],
+      "order_text": "Table {table}: one Turkish coffee and a piece of cheesecake please",
+      "items": [
+        {
+          "item_code": "turkish_coffee_std_hot",
+          "qty": 1
+        },
+        {
+          "item_code": "cheesecake_std_cold",
+          "qty": 1
+        }
+      ]
+    },
+    {
+      "id": "couple",
+      "emoji": "👫",
+      "name_ar": "زوجان",
+      "name_en": "Couple",
+      "description_ar": "شخصين، مشروبين وحلو.",
+      "guests": 2,
+      "needs": [],
+      "allergies": [],
+      "order_text": "طاولة {table}: كابتشينو واثنين آيس لاتيه",
+      "items": [
+        {
+          "item_code": "cappuccino_m_hot",
+          "qty": 1
+        },
+        {
+          "item_code": "iced_latte_m_iced",
+          "qty": 1
+        }
+      ]
+    },
+    {
+      "id": "friends_group",
+      "emoji": "👯",
+      "name_ar": "شلة أصحاب",
+      "name_en": "Friends group",
+      "description_ar": "4 أشخاص، طلب كبير.",
+      "guests": 4,
+      "needs": [],
+      "allergies": [],
+      "order_text": "طاولة {table}: 4 مشروبات وكرواسونين",
+      "items": [
+        {
+          "item_code": "americano_m_hot",
+          "qty": 2
+        },
+        {
+          "item_code": "iced_latte_m_iced",
+          "qty": 2
+        },
+        {
+          "item_code": "croissant_cheese_std_warm",
+          "qty": 2
+        }
+      ]
+    },
+    {
+      "id": "laptop_worker",
+      "emoji": "💻",
+      "name_ar": "شخص بشتغل على لابتوب",
+      "name_en": "Laptop worker",
+      "description_ar": "شخص واحد، قعدة طويلة ومشروب.",
+      "guests": 1,
+      "needs": [],
+      "allergies": [],
+      "order_text": "طاولة {table}: أمريكانو ومي",
+      "items": [
+        {
+          "item_code": "americano_m_hot",
+          "qty": 1
+        },
+        {
+          "item_code": "water_still_std_cold",
+          "qty": 1
+        }
+      ]
+    }
+  ]
+}

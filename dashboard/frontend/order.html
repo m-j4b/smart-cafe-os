@@ -3,11 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0a0a0a">
+  <meta name="theme-color" content="#0a1230">
   <title>اطلب من طاولتك · Smart Café OS</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@300;400;500;600&family=Readex+Pro:wght@300;400;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/qr.css?v=4">
+  <link rel="stylesheet" href="/static/qr.css?v=9">
+<style>
+.upsell{margin:12px 0;padding:10px;border-radius:14px;background:rgba(233,180,76,.14);display:grid;gap:8px}
+.upsell b{font-size:14px}
+.up-it{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;padding:8px 10px;border-radius:12px;background:rgba(255,255,255,.6)}
+.up-it small{display:block;opacity:.75;font-size:12px}
+.up-it button{border:0;border-radius:999px;padding:8px 14px;font:700 14px/1 inherit;background:#5b3a29;color:#fff;cursor:pointer}
+</style>
 </head>
 <body>
   <header class="qbar">
@@ -19,11 +24,51 @@
   </header>
 
   <main class="wrap">
-    <!-- wrong / missing table -->
+    <!-- table service: call waiter / request bill / open tab (shown once the table is known) -->
+    <section class="service" id="service" hidden aria-label="خدمة الطاولة">
+      <button type="button" class="svc" id="svc-call">🙋 <span>استدعاء النادل</span></button>
+      <button type="button" class="svc" id="svc-bill">🧾 <span>طلب الحساب</span></button>
+      <button type="button" class="svc" id="svc-tab">💳 <span>فاتورتي</span></button>
+      <div class="chips">
+        <button type="button" data-reason="water">💧 مي</button>
+        <button type="button" data-reason="cleaning">🧽 تنظيف الطاولة</button>
+      </div>
+      <div class="svc-status" id="svc-status" role="status" aria-live="polite"></div>
+    </section>
+
+    <!-- Google review, after pickup or payment -->
+    <section class="card review" id="review-card" hidden>
+      <b>كيف كانت زيارتك؟ ⭐</b>
+      <p>رأيك على Google بساعدنا كتير.</p>
+      <div class="row">
+        <a class="primary" id="review-link" target="_blank" rel="noopener">قيّمنا على Google</a>
+        <button type="button" class="ghost" id="review-later">لاحقاً</button>
+      </div>
+    </section>
+
+    <!-- loyalty -->
+    <section class="card loyalty" id="loyalty" hidden>
+      <div id="loy-join">
+        <b>🎁 اجمع نقاط واكسب مشروب مجاني</b>
+        <button type="button" class="primary" id="loy-go">أضف البطاقة إلى المحفظة (تجريبي)</button>
+        <p class="muted">بطاقة مجهولة: بدون اسم ولا رقم هاتف.</p>
+      </div>      <div id="loy-card" hidden>
+        <div class="loy-head"><b>🎁 <span id="loy-points" class="num"></span> نقطة</b><span class="muted" id="loy-code"></span></div>
+        <progress id="loy-bar" max="100" value="0"></progress>
+        <p class="muted" id="loy-note"></p>
+        <button type="button" class="primary" id="loy-redeem" hidden>اطلب مكافأتك</button>
+        <a class="ghost loy-open" id="loy-open" target="_blank" rel="noopener">افتح بطاقتي واحفظها</a>
+      </div>
+    </section>
+
+    <!-- no NFC tap yet / session over -->
     <section id="v-error" hidden>
-      <p class="notice bad" id="err-text">امسح رمز QR الموجود على طاولتك عشان تطلب.</p>
-      <p class="muted">للتجربة افتح طاولة:</p>
-      <div class="row" id="demo-tables"></div>
+      <div class="tap" aria-hidden="true">📶</div>
+      <p class="notice bad" id="err-text">المس بتلفونك بطاقة NFC الموجودة على طاولتك عشان تطلب.</p>
+      <div id="demo-box" hidden>
+        <p class="muted">للتجربة بدون بطاقة، حاكي اللمسة:</p>
+        <div class="row" id="demo-tables"></div>
+      </div>
     </section>
 
     <!-- menu -->
@@ -39,6 +84,11 @@
         <small>رقم طلبك</small>
         <div class="no num" id="t-no">—</div>
         <div class="meta" id="t-meta"></div>
+      </div>
+      <div class="pager" id="pager">
+        <span class="light" aria-hidden="true">📟</span>
+        <div><b id="pg-title">البيجر</b><span id="pg-state" role="status"></span></div>
+        <button type="button" class="ghost" id="pg-arm">فعّل الرنّة والاهتزاز</button>
       </div>
       <div class="eta" id="t-eta" hidden></div>
       <div id="t-notice"></div>
@@ -68,6 +118,7 @@
       <h2 id="sheet-title">طلبك لطاولة <span id="s-table"></span></h2>
       <table class="lines" id="s-lines"></table>
       <div class="total"><span>المجموع</span><span class="num" id="s-total"></span></div>
+      <div id="s-upsell" class="upsell" hidden></div>
       <fieldset>
         <legend>في حدا عنده حساسية؟</legend>
         <div class="checks" id="s-allergies"></div>
@@ -82,6 +133,20 @@
     </div>
   </div>
 
+  <!-- open tab -->
+  <div class="sheet-bg" id="tabsheet" hidden>
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="tab-title">
+      <h2 id="tab-title">فاتورة طاولة <span id="tab-table"></span></h2>
+      <table class="lines" id="tab-lines"></table>
+      <div class="total"><span>المجموع</span><span class="num" id="tab-total"></span></div>
+      <p class="muted" id="tab-note" style="font-size:14px"></p>
+      <div class="row" style="margin-top:14px">
+        <button class="primary" id="tab-bill" type="button">طلب الحساب</button>
+        <button class="ghost" id="tab-close" type="button">رجوع</button>
+      </div>
+    </div>
+  </div>
+
   <!-- almost ready / ready alert -->
   <div class="alert" id="alert" role="alertdialog" aria-modal="true" aria-labelledby="a-big" hidden>
     <div class="ring" aria-hidden="true"></div>
@@ -92,7 +157,7 @@
   </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script src="/static/api.js?v=4"></script>
-  <script src="/static/order.js?v=4"></script>
+  <script src="/static/api.js?v=9"></script>
+  <script src="/static/order.js?v=10"></script>
 </body>
 </html>

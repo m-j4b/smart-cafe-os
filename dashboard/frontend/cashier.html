@@ -4,9 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>الكاشير · استلام الطلبات · Smart Café OS</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@300;400;500;600&family=Readex+Pro:wght@300;400;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/qr.css?v=4">
+  <link rel="stylesheet" href="/static/qr.css?v=8">
 </head>
 <body>
   <header class="qbar">
@@ -18,7 +16,7 @@
       <a href="/">لوحة التحكم</a>
       <a href="/board" target="_blank" rel="noopener">شاشة الطلبات</a>
       <a href="/report">تقرير اليوم</a>
-      <button type="button" id="toggle-qr">رموز QR</button>
+      <button type="button" id="toggle-qr">بطاقات NFC</button>
       <span class="muted" id="updated" style="align-self:center;color:#9aa0a6;font-size:13px"></span>
     </nav>
   </header>
@@ -27,10 +25,10 @@
   <main class="cwrap">
     <section id="qr-section" hidden>
       <div class="row no-print" style="justify-content:space-between">
-        <p class="muted" style="margin:0">حط كل رمز على طاولته. الزبون بيمسحه بكاميرا التلفون وبيطلب مباشرة.</p>
-        <button class="ghost" type="button" id="print-qr">اطبع الرموز</button>
+        <p class="muted" style="margin:0">اكتب رابط كل طاولة على بطاقة NFC (مثلاً بتطبيق NFC Tools) واقفلها. رمز QR تحته هو نفس الرابط كخيار احتياطي.</p>
+        <button class="ghost" type="button" id="print-qr">اطبع</button>
       </div>
-      <h2 style="margin:14px 0 0;font-size:18px">للزبائن: رمز لكل طاولة</h2>
+      <h2 style="margin:14px 0 0;font-size:18px">للزبائن: بطاقة لكل طاولة</h2>
       <div class="qrgrid" id="qrgrid"></div>
       <div class="no-print">
         <h2 style="margin:6px 0 0;font-size:18px">للموظفين: افتح الصفحة على تلفون أو تابلت</h2>
@@ -49,7 +47,7 @@
   </main>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script src="/static/api.js?v=4"></script>
-  <script src="/static/cashier.js?v=4"></script>
+  <script src="/static/api.js?v=8"></script>
+  <script src="/static/cashier.js?v=5"></script>
 </body>
 </html>

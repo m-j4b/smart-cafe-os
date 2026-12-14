@@ -1,0 +1,15 @@
+customer_regular
+customer_child
+customer_elderly
+customer_wheelchair
+customer_blind
+staff_cashier
+staff_hall_1
+staff_hall_2
+staff_hall_3
+staff_kitchen_1
+staff_kitchen_2
+staff_violator
+hairnet
+gloves
+bare_hand

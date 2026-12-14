@@ -1,0 +1,203 @@
+// Live camera view shared by the dashboard and the judges panel.
+// Video: Unity -> /ws/vision -> server -> /ws/vision/view (binary JPEG, ~12 fps). Boxes: server-side YOLO ("detections").
+// Buttons send {"type":"switch_camera","alias":...} which the server forwards to Unity.
+window.CamView = (() => {
+  const GROUPS = [
+    { key: "hall", ar: "الصالة", icon: "🪑", aliases: ["table_cam", "table_cam_2", "table_cam_3", "table_cam_4"] },
+    { key: "door", ar: "المدخل", icon: "🚪", aliases: ["door_cam"] },
+    { key: "cashier", ar: "الكاشير", icon: "💳", aliases: ["counter_cam"] },
+    { key: "kitchen", ar: "المطبخ", icon: "🍳", aliases: ["kitchen_cam", "kitchen_cam_2"] },
+    { key: "storage", ar: "المستودع", icon: "📦", aliases: ["back_door_cam", "storage_door_cam"] },
+    { key: "barista", ar: "الباريستا", icon: "☕", aliases: ["barista_cam"] },
+    { key: "outdoor", ar: "الخارجية", icon: "🌳", aliases: ["terrace_cam", "terrace_cam_2"] },
+    { key: "parking", ar: "الباركينق", icon: "🚗", aliases: ["parking_cam"] },
+  ];
+  const SUB = { table_cam: "أمامية", table_cam_2: "خلفية", table_cam_3: "غربية", table_cam_4: "شرقية",
+    kitchen_cam: "غرب", kitchen_cam_2: "شرق", terrace_cam: "التراس", terrace_cam_2: "الزاوية",
+    back_door_cam: "من جوّا", storage_door_cam: "الباب الخارجي" };
+  const groupOf = (alias) => GROUPS.find((g) => g.aliases.includes(alias));
+  const color = (n) => n === "staff_violator" || n === "staff_no_uniform" || n === "bare_hand" || n === "spill" || n === "unattended_bag" ? "#ff4d4f"
+    : n.includes("table") ? (n.includes("dirty") ? "#ff8c42" : n.includes("occupied") ? "#b37feb" : "#95de64")
+    : n.startsWith("staff_") ? "#f5c542" : n === "hairnet" ? "#3ddc84" : n === "gloves" ? "#4ea3ff"
+    : n === "customer_child" ? "#ff9ad5" : n === "customer_elderly" ? "#c39bff" : n === "customer_wheelchair" ? "#00e0ff"
+    : n === "customer_blind" ? "#ffffff" : n.startsWith("customer_") || n === "person" ? "#36cfc9" : "#9aa7c7";
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  let css = false;
+  function style() {
+    if (css) return; css = true;
+    const s = document.createElement("style");
+    s.textContent = `
+.cv{display:grid;gap:10px;direction:rtl}
+.cv-groups{display:flex;flex-wrap:wrap;gap:6px}
+.cv-groups button,.cv-sub button{border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:inherit;
+  border-radius:999px;padding:6px 12px;font-family:inherit;font-weight:600;font-size:13px;cursor:pointer}
+.cv-groups button.on{background:#f5c542;color:#1a1300;border-color:#f5c542}
+.cv-sub{display:flex;gap:6px;flex-wrap:wrap;min-height:0}
+.cv-sub button{padding:3px 10px;font-size:12px}
+.cv-sub button.on{background:#4ea3ff;color:#001a33;border-color:#4ea3ff}
+.cv-stage{position:relative;width:100%;aspect-ratio:4/3;background:#070b1c;border-radius:12px;overflow:hidden;direction:ltr}
+.cv-stage canvas{width:100%;height:100%;display:block}
+.cv-empty[hidden],.cv-live[hidden]{display:none!important}
+.cv-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#9aa7c7;font-weight:600;text-align:center;padding:20px}
+.cv-tag{position:absolute;top:8px;left:8px;background:rgba(0,0,0,.6);color:#fff;border-radius:6px;padding:3px 8px;font:700 12px/1.2 monospace}
+.cv-live{position:absolute;top:8px;right:8px;background:#e5484d;color:#fff;border-radius:6px;padding:3px 8px;font:800 11px/1.2 sans-serif}
+.cv-meta{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12.5px;opacity:.85}
+.cv-counts{display:flex;flex-wrap:wrap;gap:6px}
+.cv-counts span{border-radius:999px;padding:2px 9px;font-size:12px;font-weight:700;color:#111}
+.cv-meta label{display:inline-flex;gap:5px;align-items:center;cursor:pointer}
+.cv-all{border-top:1px dashed rgba(127,127,127,.35);padding-top:8px;display:grid;gap:6px;font-size:12.5px}
+.cv-all b{font-weight:800}
+.cv-chips{display:flex;flex-wrap:wrap;gap:5px}
+.cv-chips span{border:1px solid rgba(127,127,127,.35);border-radius:8px;padding:2px 7px;white-space:nowrap}
+.cv-chips span.old{opacity:.45}
+.cv-chips span.occ{background:#b37feb33;border-color:#b37feb}
+.cv-chips span.dirty{background:#ff8c4233;border-color:#ff8c42}
+.cv-chips span.clean{background:#95de6433;border-color:#95de64}
+.cv-compact .cv-groups,.cv-compact .cv-sub,.cv-compact .cv-all,.cv-compact .cv-counts{display:none!important}`;
+    document.head.appendChild(s);
+  }
+
+  function mount(el, opts = {}) {
+    style();
+    el.innerHTML = `<div class="cv ${opts.compact ? "cv-compact" : ""}">
+      <div class="cv-groups" role="group" aria-label="اختيار الكاميرا">${GROUPS.map((g) =>
+        `<button type="button" data-g="${g.key}">${g.icon} ${g.ar}</button>`).join("")}</div>
+      <div class="cv-sub"></div>
+      <div class="cv-stage"><canvas width="640" height="480"></canvas>
+        <div class="cv-empty">${opts.empty || "بانتظار بث Unity على /ws/vision …<br><small>شغّل Unity واضغط Play</small>"}</div>
+        <span class="cv-tag" hidden></span><span class="cv-live" hidden>LIVE</span></div>
+      <div class="cv-meta"><span class="cv-status">○ غير متصل</span><span class="cv-fps"></span><span class="cv-yolo"></span>
+        <label><input type="checkbox" class="cv-boxes" checked> مربعات YOLO</label></div>
+      <div class="cv-counts"></div>
+      <div class="cv-all" hidden><div><b>🔎 YOLO على كل الكاميرات</b> <span class="cv-all-n"></span></div>
+        <div class="cv-chips cv-cams"></div>
+        <div><b>📷 الطاولات حسب الكاميرات</b> <small class="cv-rules"></small></div>
+        <div class="cv-chips cv-tables"></div></div></div>`;
+    const $ = (s) => el.querySelector(s);
+    const canvas = $("canvas"), ctx = canvas.getContext("2d");
+    const S = { ws: null, alias: null, camera: null, det: null, detAt: 0, frames: 0, t0: performance.now(), fps: 0, lastFrame: 0, bmp: null, unity: false };
+
+    function sub() {
+      const g = groupOf(S.alias);
+      $(".cv-sub").innerHTML = g && g.aliases.length > 1 ? g.aliases.map((a, i) =>
+        `<button type="button" data-a="${a}" class="${a === S.alias ? "on" : ""}">${i + 1} · ${SUB[a] || a}</button>`).join("") : "";
+      el.querySelectorAll("[data-g]").forEach((b) => b.classList.toggle("on", !!g && b.dataset.g === g.key));
+      const tag = $(".cv-tag");
+      tag.hidden = !S.alias; tag.textContent = `${S.camera || ""}  ·  ${S.alias || ""}`;
+    }
+
+    function send(obj) { if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringify(obj)); }
+    function pick(alias) { S.alias = alias; sub(); send({ type: "switch_camera", alias }); }
+
+    el.addEventListener("click", (e) => {
+      const g = e.target.closest("[data-g]"), a = e.target.closest("[data-a]");
+      if (a) return pick(a.dataset.a);
+      if (g) {
+        const grp = GROUPS.find((x) => x.key === g.dataset.g);
+        const cur = grp.aliases.indexOf(S.alias);
+        pick(cur >= 0 ? grp.aliases[(cur + 1) % grp.aliases.length] : grp.aliases[0]);   // press again = next camera in the group
+      }
+    });
+    $(".cv-boxes").addEventListener("change", draw);
+
+    function draw() {
+      if (!S.bmp) return;
+      ctx.drawImage(S.bmp, 0, 0, canvas.width, canvas.height);
+      const d = S.det;
+      if (!$(".cv-boxes").checked || !d || performance.now() - S.detAt > 1500) return;
+      const W = canvas.width, H = canvas.height;
+      ctx.lineWidth = 2; ctx.font = "bold 13px sans-serif"; ctx.textBaseline = "top";
+      for (const b of d.boxes || []) {
+        const [x0, y0, x1, y1] = b.bbox, c = color(b.name);
+        ctx.strokeStyle = c; ctx.strokeRect(x0 * W, y0 * H, (x1 - x0) * W, (y1 - y0) * H);
+        const label = `${b.ar || b.name}`, tw = ctx.measureText(label).width + 8;
+        const ly = y0 * H > 16 ? y0 * H - 16 : y0 * H;
+        ctx.fillStyle = c; ctx.fillRect(x0 * W, ly, tw, 16);
+        ctx.fillStyle = "#111"; ctx.fillText(label, x0 * W + 4, ly + 2);
+        if (b.tag) {                       // the staff member's counter, from the cameras, right above them
+          ctx.font = "bold 15px sans-serif";
+          const tt = b.tag, w2 = ctx.measureText(tt).width + 12, cx = ((x0 + x1) / 2) * W - w2 / 2;
+          const ty = Math.max(0, ly - 24);
+          ctx.fillStyle = "rgba(17,17,17,.85)"; ctx.fillRect(cx, ty, w2, 21);
+          ctx.strokeStyle = c; ctx.strokeRect(cx, ty, w2, 21);
+          ctx.fillStyle = "#ffe58f"; ctx.fillText(tt, cx + 6, ty + 3);
+          ctx.font = "bold 13px sans-serif"; ctx.strokeStyle = c;
+        }
+      }
+    }
+
+    function counts() {
+      const d = S.det; if (!d) return;
+      const n = {};
+      for (const b of d.boxes || []) n[b.name] = (n[b.name] || 0) + 1;
+      $(".cv-counts").innerHTML = Object.entries(n).sort((a, b) => b[1] - a[1]).map(([k, v]) =>
+        `<span style="background:${color(k)}">${esc((d.boxes.find((b) => b.name === k) || {}).ar || k)} × ${v}</span>`).join("");
+      $(".cv-yolo").textContent = `YOLO: ${d.model || "?"} · ${d.fps || 0} fps`;
+    }
+
+    const camName = (cam) => {
+      const alias = (S.cams || {})[cam] || cam, g = groupOf(alias);
+      return g ? `${g.icon} ${g.ar}${SUB[alias] ? "-" + SUB[alias] : ""}` : cam;
+    };
+    const ST = { Occupied: ["occ", "مشغولة"], "Needs Cleaning": ["dirty", "بدها تنظيف"], Clean: ["clean", "نظيفة"],
+      "Spill Alert": ["dirty", "انسكاب"], "Left Behind": ["dirty", "غرض منسي"] };
+    function summary(m) {
+      const cams = Object.entries(m.cameras || {});
+      $(".cv-all").hidden = !cams.length;
+      if (!cams.length) return;
+      const fresh = cams.filter(([, v]) => v.age < 10).length;
+      $(".cv-all-n").textContent = `· ${fresh}/${cams.length} كاميرا محللة آخر 10 ثواني`;
+      $(".cv-cams").innerHTML = cams.sort().map(([c, v]) =>
+        `<span class="${v.age >= 10 ? "old" : ""}" title="${esc(c)} · قبل ${v.age} ث">${esc(camName(c))} 👥${v.customers} 👔${v.staff}${v.violations ? " ⚠️" + v.violations : ""}</span>`).join("");
+      const r = m.rules || {};
+      $(".cv-rules").textContent = r.vote_frames ? `(تصويت ${r.vote_frames} إطارات · ثقة ≥ ${r.min_confidence} · مشغولة بعد ${r.occupied_min_seconds}ث · تنظيف بعد ${r.clean_staff_seconds}ث موظف)` : "";
+      $(".cv-tables").innerHTML = Object.entries(m.tables || {}).sort((a, b) => parseInt(a[0].slice(1)) - parseInt(b[0].slice(1))).map(([t, v]) => {
+        const [cls, ar] = ST[v.state] || ["", v.state || "?"];
+        return `<span class="${cls}" title="كاميرات: ${esc((v.cameras || []).map(camName).join("، "))} · تصويت ${v.occupied_vote}">${t} ${ar} · 👥${v.customers}${v.staff ? " 👔" + v.staff : ""}</span>`;
+      }).join("");
+    }
+
+    function status(st) {
+      S.cams = Object.fromEntries((st.cameras || []).map((c) => [c.camera, c.alias]));
+      S.unity = !!st.unity_connected;
+      if (st.active && st.active.alias) { S.alias = st.active.alias; S.camera = st.active.camera; sub(); }
+      $(".cv-status").textContent = S.unity ? "● Unity متصل" : "○ Unity غير متصل";
+      const y = st.yolo || {};
+      $(".cv-yolo").textContent = y.error ? `YOLO: ${y.error}` : y.model ? `YOLO: ${y.model} · ${y.fps} fps` : "YOLO: بانتظار أول إطار";
+      if (!S.unity) { $(".cv-empty").hidden = false; $(".cv-live").hidden = true; }
+    }
+
+    function connect() {
+      const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/vision/view`);
+      ws.binaryType = "blob"; S.ws = ws;
+      ws.onmessage = async (ev) => {
+        if (typeof ev.data !== "string") {
+          try {
+            const bmp = await createImageBitmap(ev.data);
+            if (S.bmp && S.bmp.close) S.bmp.close();
+            S.bmp = bmp; S.frames++; S.lastFrame = performance.now();
+            $(".cv-empty").hidden = true; $(".cv-live").hidden = false;
+            draw();
+            const dt = performance.now() - S.t0;
+            if (dt > 1000) { S.fps = S.frames * 1000 / dt; S.frames = 0; S.t0 = performance.now(); $(".cv-fps").textContent = `${S.fps.toFixed(1)} fps`; }
+          } catch { /* broken frame */ }
+          return;
+        }
+        let m; try { m = JSON.parse(ev.data); } catch { return; }
+        if (m.type === "vision_status") status(m);
+        else if (m.type === "camera_changed") { S.alias = m.alias; S.camera = m.camera; S.det = null; sub(); }
+        else if (m.type === "detections") { S.det = m; S.detAt = performance.now(); counts(); draw(); }
+        else if (m.type === "vision_summary") summary(m);
+      };
+      ws.onclose = () => { $(".cv-status").textContent = "○ الاتصال بالسيرفر انقطع، إعادة المحاولة…"; setTimeout(connect, 2000); };
+    }
+    setInterval(() => {   // stream stopped -> show the waiting note again
+      if (S.lastFrame && performance.now() - S.lastFrame > 3000) { $(".cv-empty").hidden = false; $(".cv-live").hidden = true; }
+    }, 1000);
+    sub(); connect();
+    return { pick };
+  }
+
+  return { mount, GROUPS };
+})();

@@ -83,6 +83,35 @@ def load_menu(path):
         for f in FLOAT_FIELDS:
             rec[f] = round(float(rec.get(f) or 0), 4)
         rec["stock_status"] = stock_status(rec["stock_qty"], rec["reorder_level"])
+        rec["stock_start"] = rec["stock_qty"]             # opening stock, for "sold today"
         items.append(rec)
     wb.close()
     return items, schema
+
+
+MODIFIER_KEYS = {"type": "type", "mod_code": "mod_code", "الاسم (عربي)": "name_ar", "Name (EN)": "name_en",
+                 "Extra price (JOD)": "extra_price_jod", "Extra prep min": "extra_prep_min",
+                 "Allergens": "allergens", "Dietary notes": "dietary_notes", "Price source": "price_source"}
+
+
+def load_modifiers(path):
+    """Modifiers sheet (milk, syrups, extras, sweeteners). Empty list when the sheet is missing."""
+    wb = load_workbook(Path(path), read_only=True, data_only=True)
+    try:
+        if "Modifiers" not in wb.sheetnames:
+            return []
+        rows = wb["Modifiers"].iter_rows(values_only=True)
+        headers = [str(h or "").strip().splitlines()[0].strip() if h else "" for h in next(rows)]
+        out = []
+        for row in rows:
+            rec = {MODIFIER_KEYS.get(h, h): v for h, v in zip(headers, row) if h}
+            if not rec.get("mod_code"):
+                continue                                  # blank rows and the note at the bottom
+            rec["allergens"] = [a.strip() for a in str(rec.get("allergens") or "").split(";")
+                                if a.strip() and a.strip().lower() != "none"]
+            rec["extra_price_jod"] = round(float(rec.get("extra_price_jod") or 0), 3)
+            rec["extra_prep_min"] = int(rec.get("extra_prep_min") or 0)
+            out.append(rec)
+        return out
+    finally:
+        wb.close()

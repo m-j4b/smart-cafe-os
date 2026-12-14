@@ -1,0 +1,89 @@
+/* Shared identity: night-blue stage, cream cards, condensed headlines, gold italic accent.
+   Imported by styles.css (dashboard), judges.css and qr.css (guest order + cashier). */
+@import url("https://fonts.googleapis.com/css2?family=Amiri:ital,wght@1,700&family=Barlow+Condensed:wght@600;700;800&family=Barlow:wght@300;400;500;600&family=Playfair+Display:ital,wght@1,600&family=Readex+Pro:wght@300;400;500;600&family=Tajawal:wght@500;700;800&display=swap");
+
+:root {
+  --navy: #0a1230; --navy-2: #111d47; --navy-3: #1b2a5e; --navy-line: #2a3a6e; --on-navy: #f4efe2; --on-navy-muted: #9fabd0;
+  --card: #fbf6ea; --card-2: #f2ead7; --card-3: #fffdf7; --ink: #1a2142; --muted: #676b84; --line: #e4dac2;
+  --blue: #2f6bff; --blue-dk: #1e51d6; --blue-soft: #e3ebff; --gold: #e9b44c; --gold-soft: #fbeecb;
+  --ok: #1f9d63; --ok-soft: #dcf3e6; --warn: #e08a12; --warn-soft: #ffedcf; --bad: #e0454f; --bad-soft: #fde1e3;
+  --purple: #8b5cf6; --purple-soft: #ede6ff;
+  --radius: 18px; --radius-sm: 12px;
+  --shadow: 0 18px 40px -22px rgba(0, 0, 0, .65);
+  --f-body: "Readex Pro", "Barlow", system-ui, "Segoe UI", Tahoma, sans-serif;
+  --f-head: "Barlow Condensed", "Tajawal", "Segoe UI", sans-serif;
+  --f-accent: "Playfair Display", "Amiri", Georgia, serif;
+}
+body {
+  background:
+    radial-gradient(1100px 520px at 85% -10%, rgba(47, 107, 255, .28), transparent 60%),
+    radial-gradient(800px 500px at -10% 30%, rgba(139, 92, 246, .14), transparent 60%),
+    var(--navy);
+  background-attachment: fixed;
+}
+.accent { font-family: var(--f-accent); font-style: italic; color: var(--gold); letter-spacing: 0; text-transform: none; }
+
+/* ================= live floor map ================= */
+.floormap {
+  container-type: inline-size; position: relative; width: 100%; aspect-ratio: 16 / 10; min-height: 300px; overflow: hidden;
+  border-radius: var(--radius); direction: ltr;
+  background:
+    linear-gradient(rgba(255, 255, 255, .035) 1px, transparent 1px) 0 0 / 40px 40px,
+    linear-gradient(90deg, rgba(255, 255, 255, .035) 1px, transparent 1px) 0 0 / 40px 40px,
+    radial-gradient(ellipse at 50% 40%, #1d2c63, #0d1638 75%);
+  border: 1px solid var(--navy-line);
+}
+.fm-zone { position: absolute; font: 600 11.5px/1 var(--f-body); color: var(--on-navy-muted); display: flex;
+           align-items: center; justify-content: center; pointer-events: none; white-space: nowrap; }
+.fm-window { top: 0; left: 5%; right: 32%; height: 22px; border-radius: 0 0 10px 10px;
+             background: repeating-linear-gradient(90deg, rgba(90, 160, 255, .35) 0 46px, rgba(90, 160, 255, .12) 46px 52px); }
+.fm-counter { top: 0; right: 4%; width: 24%; height: 34px; border-radius: 0 0 14px 14px; background: #7a4a2b; color: #ffe8c4; }
+.fm-door { bottom: 0; right: 8%; width: 18%; height: 24px; border-radius: 10px 10px 0 0; border: 2px dashed var(--gold);
+           border-bottom: 0; color: var(--gold); }
+
+.fm-table { --c: var(--ok); position: absolute; left: var(--x); top: var(--y); transform: translate(-50%, -50%);
+  width: clamp(54px, calc(var(--s) * 1cqw), 124px); aspect-ratio: 1; padding: 0; border: 0; background: none; cursor: pointer;
+  color: var(--on-navy); font-family: var(--f-body); }
+.fm-top { position: absolute; inset: 9%; border-radius: 50%; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; border: 3px solid var(--c);
+  background: radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--c) 48%, #111d47), color-mix(in srgb, var(--c) 20%, #0d1638));
+  box-shadow: 0 10px 22px rgba(0, 0, 0, .45), 0 0 24px -6px var(--c); transition: transform .15s; z-index: 1; }
+.fm-table:hover .fm-top { transform: scale(1.06); }
+.fm-table.sel .fm-top { outline: 3px solid var(--card); outline-offset: 4px; }
+.fm-table:focus-visible { outline: none; }
+.fm-table:focus-visible .fm-top { outline: 3px solid var(--blue); outline-offset: 4px; }
+.fm-no { font: 800 clamp(20px, 4.2cqw, 38px)/1 var(--f-head); }
+.fm-sub { font-size: clamp(9px, 1.4cqw, 11.5px); color: #dbe3ff; white-space: nowrap; }
+.fm-chair { position: absolute; left: 50%; top: 50%; width: 15%; height: 15%; margin: -7.5%; border-radius: 35%;
+  background: color-mix(in srgb, var(--c) 55%, #2a3a6e); transform: rotate(var(--a)) translateY(-305%); }
+.fm-label { position: absolute; top: 97%; left: 50%; transform: translateX(-50%); white-space: nowrap; z-index: 2;
+  font-size: clamp(9.5px, 1.5cqw, 12.5px); font-weight: 600; padding: 2px 9px; border-radius: 99px; background: var(--card); color: var(--ink); }
+.fm-badge { position: absolute; top: -2%; right: -2%; z-index: 2; font-size: clamp(14px, 2.6cqw, 22px); line-height: 1; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .5)); }
+.st-free { --c: #2fbf7a; } .st-busy { --c: #4b83ff; } .st-reserved { --c: #c9b98d; } .st-clean { --c: #f0a12c; }
+.st-help { --c: #ff5460; } .st-bill { --c: #f2c04f; } .st-lost { --c: #a879ff; }
+.fm-table.st-help .fm-top, .fm-table.st-bill .fm-top { animation: fm-pulse 1.3s ease-out infinite; }
+.fm-table.flash .fm-top { animation: fm-flash .5s ease-in-out 7; }
+@keyframes fm-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--c) 75%, transparent); } 100% { box-shadow: 0 0 0 18px transparent; } }
+@keyframes fm-flash { 50% { transform: scale(1.14); filter: brightness(1.5); } }
+
+.fm-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 12px; font-size: 13px; color: var(--muted); }
+.fm-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.fm-legend i { width: 11px; height: 11px; border-radius: 50%; background: var(--c); }
+
+.fm-banner { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 11px 16px; border-radius: var(--radius-sm);
+  background: var(--card); color: var(--ink); border-inline-start: 7px solid var(--c); margin-bottom: 12px; direction: rtl; }
+.fm-banner b { font: 800 18px/1.3 var(--f-head); }
+.fm-banner small { color: var(--muted); }
+.fm-banner .fm-banner-end { margin-inline-start: auto; display: flex; align-items: center; gap: 10px; }
+@media (prefers-reduced-motion: reduce) { .fm-table .fm-top { animation: none !important; } }
+
+/* 14-table Unity café layout (floormap.js CAFE) */
+.floormap:has(.fm-dense) { aspect-ratio: 16 / 11; }
+.fm-table.fm-dense { width: clamp(40px, calc(var(--s) * 1cqw), 92px); }
+.fm-dense .fm-no { font-size: clamp(13px, 2.6cqw, 24px); }
+.fm-dense .fm-sub { font-size: clamp(8px, 1.1cqw, 10.5px); }
+.fm-dense .fm-label { font-size: 10.5px; }
+.fm-c2 { left: 30%; right: auto; width: 40%; }
+.fm-front { left: 2%; right: 2%; top: 77%; height: 0; border-top: 3px solid rgba(90, 160, 255, .45); }
+.fm-d2 { top: 74%; bottom: auto; left: 43%; right: auto; width: 14%; height: 20px; border-radius: 0 0 10px 10px; border: 2px dashed var(--gold); border-top: 0; }
+.fm-terrace { left: 1%; bottom: 2%; width: auto; padding: 0 8px; color: #b9f3c4; }

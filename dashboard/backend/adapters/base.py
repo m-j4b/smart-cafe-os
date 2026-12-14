@@ -43,7 +43,7 @@ class DataAdapter(ABC):
         """Move an order through PREP_STATUSES. ValueError if it is not approved yet."""
 
     @abstractmethod
-    def set_table_state(self, table_id: str, state: str) -> dict: ...
+    def set_table_state(self, table_id: str, state: str, by: str = "staff") -> dict: ...
 
     @abstractmethod
     def get_approvals(self, status: str | None = None) -> list: ...
@@ -59,6 +59,44 @@ class DataAdapter(ABC):
 
     @abstractmethod
     def get_audit(self) -> list: ...
+
+    # ---- simulation hooks (Judges panel / Unity). Optional: adapters that can't do them say so. ----
+    def seat_guests(self, table_id: str, guests: int, needs: list | None = None, persona: str = "") -> dict:
+        raise NotSupported("Seating guests from the simulation is not wired to this data source yet")
+
+    def guests_left(self, table_id: str, by: str = "sim") -> dict:
+        return self.set_table_state(table_id, "Needs Cleaning", by=by)
+
+    def vision_set_table(self, table_id: str, state: str, guests: int, **evidence) -> bool:
+        raise NotSupported("Camera table states are not wired to this data source yet")
+
+    def record_entry(self, guests: int, wheelchair: bool = False, by: str = "camera") -> None:
+        raise NotSupported("Door counts are not wired to this data source yet")
+
+    def report_left_behind(self, table_id: str, obj: str, by: str = "sim") -> dict:
+        raise NotSupported("Left-behind reports from the simulation are not wired to this data source yet")
+
+    def restock(self, items: list, supplier: str = "", by: str = "sim") -> list:
+        """items: [{"item_code", "qty"}]. Returns [{"item_code", "name_en", "old", "new", "stock_status"}]."""
+        raise NotSupported("Deliveries are not wired to this data source yet")
+
+    def get_counters(self) -> dict:
+        """Visitor counters for the KPI strip: {"entrants", "arrivals", "started_at"} (None when unknown)."""
+        return {"entrants": None, "arrivals": None, "started_at": None}
+
+    def log_event(self, event: str, **details) -> None:
+        raise NotSupported("This data source has no writable activity log yet")
+
+    def edit_approval(self, approval_id: str, items: list, discount_pct: float | None = None, note: str = "") -> dict:
+        """Manager edits a pending order before approving it. Returns the approval like get_approvals."""
+        raise NotSupported("Editing pending orders is not wired to this data source yet")
+
+    def start_new_day(self) -> None:
+        """Opening time: today's sold/received counters start from the current stock."""
+
+    def get_modifiers(self) -> list:
+        """Modifiers sheet of the menu workbook (milk, syrups, extras)."""
+        return []
 
 
 class NotSupported(Exception):

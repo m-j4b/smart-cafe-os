@@ -1,6 +1,7 @@
 // Cashier pickup board: orders grouped by table, prep-status buttons, inline approval, table QR codes.
 {
   const POLL_MS = 3000;
+  const KEY = new URLSearchParams(location.search).get("key") || "";
   const $ = (id) => document.getElementById(id);
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const jod = (n) => (Number(n) || 0).toFixed(2) + " د.أ";
@@ -8,9 +9,9 @@
 
   const PREP = { new: "طلب جديد", preparing: "قيد التحضير", almost_ready: "قرب يجهز", ready: "جاهز للاستلام", picked_up: "تم الاستلام" };
   const BUTTONS = ["preparing", "almost_ready", "ready", "picked_up"];
-  const SOURCE = { qr: "QR الطاولة", agent: "الوكيل الذكي", cashier: "الكاشير" };
+  const SOURCE = { qr: "طاولة (NFC)", agent: "الوكيل الذكي", cashier: "الكاشير" };
 
-  let orders = [], tables = [], seen = null, busy = false, audio = null;
+  let orders = [], tables = [], seen = null, busy = false, audio = null, holds = {};
 
   function toast(msg, isError = false) {
     const t = $("toast"); t.textContent = msg; t.className = "toast show" + (isError ? " error" : "");
@@ -48,7 +49,8 @@
       <div class="muted" style="font-size:13px">${esc(o.order_id)} · ${state}</div>
       <ul class="olines">${o.items.map((l) => `<li><span>${esc(l.name_ar || l.name_en)}</span><span class="num">× ${l.qty}</span></li>`).join("")}</ul>
       ${o.note ? `<div class="muted" style="font-size:13px">ملاحظة: ${esc(o.note)}</div>` : ""}
-      <div class="row" style="justify-content:space-between"><b class="num">${jod(o.total_jod)}</b></div>
+      ${holds[o.order_id] ? `<div class="notice" style="font-size:13px;margin:8px 0">${esc(holds[o.order_id])}</div>` : ""}<div class="row" style="justify-content:space-between"><b class="num">${jod(o.total_jod)}</b>
+        ${approved && o.prep_status !== "picked_up" ? `<button type="button" class="ghost" data-buzz="${esc(o.order_id)}">📳 رنّ البيجر</button>` : ""}</div>
       ${approve}${btns}</article>`;
   }
 
@@ -62,7 +64,7 @@
       if (!list.length && !only) return "";
       return `<section class="tcol"><h2>${esc(t)} <small>${list.length ? list.length + " طلب" : ""}</small></h2>
         ${list.map((o) => card(o, fresh.has(o.order_id))).join("") || `<p class="empty">ما في طلبات لهالطاولة.</p>`}</section>`;
-    }).join("") || `<p class="muted">ما في طلبات مفتوحة هلأ. أول ما زبون يطلب من QR الطاولة بيطلع هون.</p>`;
+    }).join("") || `<p class="muted">ما في طلبات مفتوحة هلأ. أول ما زبون يطلب من طاولته بيطلع هون.</p>`;
     if (fresh.size && [...fresh].some((id) => orders.find((o) => o.order_id === id)?.source === "qr")) { ding(); toast("وصل طلب جديد من طاولة"); }
     seen = new Set(orders.map((o) => o.order_id));
   }
@@ -70,7 +72,10 @@
   async function load() {
     if (busy) return;
     try {
-      orders = await Api.orders($("f-done").checked);
+      let pending;
+      [orders, pending] = await Promise.all([Api.orders($("f-done").checked), Api.approvals("pending")]);
+      holds = Object.fromEntries(pending.filter((a) => a.triggers.some((t) => t.type === "empty_table"))
+        .map((a) => [a.order_id, "⚠️ الكاميرا ما بتشوف حدا على الطاولة. تأكد من وجود الزبون قبل الموافقة."]));
       render();
       $("updated").textContent = "آخر تحديث " + new Date().toTimeString().slice(0, 5);
     } catch (e) { $("updated").textContent = "ما في اتصال بالسيرفر"; }
@@ -83,16 +88,26 @@
     finally { busy = false; await load(); }
   }
 
+  // The links to write on the NFC tags (the QR under each is the same link, as a fallback).
+  async function renderTags() {
+    try {
+      const r = await Api.nfcTags(KEY);
+      const q = KEY ? `?key=${encodeURIComponent(KEY)}` : "";
+      $("qrgrid").innerHTML = r.tags.map((t) => `<div class="qrcard"><b>${esc(t.table_id)}</b>
+        <img src="/api/qr/${esc(t.table_id)}.svg${q}" alt="رمز QR احتياطي لطاولة ${esc(t.table_id)}">
+        <a href="${esc(t.url)}" target="_blank" rel="noopener">${esc(t.url)}</a>
+        <button type="button" class="ghost copy" data-copy="${esc(t.url)}">انسخ رابط البطاقة</button>
+        ${r.demo ? `<a class="ghost copy" style="display:block;padding:10px" href="/nfc/demo/${esc(t.table_id)}" target="_blank" rel="noopener">📶 حاكي لمسة</a>` : ""}</div>`).join("");
+    } catch (e) { $("qrgrid").innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
+  }
+
   async function boot() {
     try {
       const m = await Api.qrMenu();
       tables = m.tables;
       $("f-table").innerHTML += tables.map((t) => `<option>${esc(t)}</option>`).join("");
-      $("qrgrid").innerHTML = tables.map((t) => {
-        const url = `${location.origin}/order?table=${t}`;
-        return `<div class="qrcard"><b>${t}</b><img src="/api/qr/${t}.svg" alt="رمز QR لطاولة ${t}"><a href="${url}" target="_blank" rel="noopener">${esc(url)}</a></div>`;
-      }).join("");
-    } catch { tables = ["T1", "T2", "T3", "T4", "T5", "T6"]; }
+      await renderTags();
+    } catch { tables = Array.from({ length: 14 }, (_, i) => "T" + (i + 1)); }
     const staff = [["cashier", "/cashier", "الكاشير"], ["board", "/board", "شاشة الطلبات"],
                    ["report", "/report", "تقرير اليوم"], ["dashboard", "/", "لوحة التحكم"]];
     $("staffgrid").innerHTML = staff.map(([k, path, label]) => {
@@ -106,6 +121,8 @@
   document.addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b) return;
     if (b.dataset.prep) act(() => Api.setPrep(b.dataset.id, b.dataset.prep), `${b.dataset.id}: ${PREP[b.dataset.prep]}`);
+    else if (b.dataset.buzz) act(() => Api.buzz(b.dataset.buzz), "رنّ البيجر 📳");
+    else if (b.dataset.copy) navigator.clipboard?.writeText(b.dataset.copy).then(() => toast("انتسخ الرابط"), () => toast("ما زبط النسخ", true));
     else if (b.dataset.ok) act(() => Api.approve(b.dataset.ok), "تمت الموافقة");
     else if (b.dataset.no) act(() => Api.reject(b.dataset.no), "تم الرفض");
     else if (b.id === "toggle-qr") $("qr-section").hidden = !$("qr-section").hidden;

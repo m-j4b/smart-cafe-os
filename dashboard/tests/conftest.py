@@ -1,0 +1,9 @@
+"""Tests never touch the real customer log or the sim calendar in data/."""
+import os
+import tempfile
+
+_tmp = tempfile.mkdtemp(prefix="cafe_tests_")
+os.environ.setdefault("CAFE_FOOTFALL_LOG", os.path.join(_tmp, "footfall.jsonl"))
+os.environ.setdefault("CAFE_SIM_CALENDAR", os.path.join(_tmp, "sim_calendar.json"))
+os.environ.setdefault("CAFE_STOCK_STATE", os.path.join(_tmp, "stock_state.json"))
+os.environ.setdefault("CAFE_PAIRINGS", os.path.join(_tmp, "order_pairings.json"))

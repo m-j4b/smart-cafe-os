@@ -16,6 +16,50 @@ python -m venv .venv
 .venv\Scripts\python -m uvicorn backend.app:app --port 8000
 ```
 
+## NFC table tags (replaces the per-table QR ordering)
+
+Each table gets an NFC tag holding `https://<site>/t/<code>`. Copy the links from **/cashier → بطاقات NFC**, write each
+one as a URL record (for example with the NFC Tools app) and lock the tag. The QR under each link is the same link, as
+a fallback. Tapping starts a table session; ordering, calling staff, the bill and the tab all need it. The session ends
+when the bill card is closed, the table turns `Needs Cleaning`, or after `SESSION_HOURS`.
+
+**What this does not stop:** a plain tag holds a fixed link, so a guest can save it and open it later from elsewhere.
+Such an order is held for a person when the cameras see nobody at the table. A link that changes on every tap needs
+NTAG 424 DNA tags (not implemented).
+
+| Setting | Meaning (default) |
+|---|---|
+| `TABLE_TAG_SECRET` | seed of the codes (else `data/nfc_secret.txt`). **Set it on hosts that wipe the disk** |
+| `PUBLIC_BASE_URL` | address written on the tags (the address you opened) |
+| `NFC_DEMO` | simulated taps and open tag links (`1`). **Set `0` in a real café** |
+| `STAFF_KEY` | with `NFC_DEMO=0`, needed to see tag links: `/cashier?key=…` |
+| `NFC_PRESENCE_CHECK` | hold orders from a table with nobody seen (`1`) |
+| `SESSION_HOURS` | session lifetime (`3`) |
+| `GOOGLE_REVIEW_URL` | your Google review link (empty: the button says it is not set) |
+| `LOYALTY_POINTS_PER_JOD`, `LOYALTY_REWARD_POINTS` | points per dinar, points per reward (`10`, `100`) |
+
+The staff pages still have no login.
+
+### Loyalty card (no personal data)
+
+The guest taps **add to wallet** and gets an anonymous card: a random id, shown at `/card/<id>`. The server stores only
+the points balance for that id (`data/loyalty.json`, ignored by git). No name or phone number is asked or stored.
+Anyone holding the card link can use it, and clearing the browser loses it unless the link was saved.
+
+The wallet button is a **demo**: it saves a web card, not a real Apple/Google Wallet pass. To make it real:
+
+- **Google Wallet:** an issuer account (Google Pay & Wallet Console) with the Wallet API enabled, a Google Cloud service
+  account key authorised on it, and server code that signs a JWT for `https://pay.google.com/gp/v/save/<jwt>`. A new
+  issuer is in demo mode (test accounts only, passes marked TEST ONLY) until publishing access is approved.
+- **Apple Wallet:** a paid Apple Developer membership, a Pass Type ID and its certificate, Apple's WWDR intermediate
+  certificate, and server code that builds and signs a `.pkpass` file. Live balance updates also need a pass web service.
+- Both need the site on a public HTTPS address. Keys go in environment variables or files outside git.
+
+### Tests
+
+```
+uv run --no-project --with-requirements requirements.txt --with httpx python tests/test_guest.py
+```
 ## Cashier AI order agent (Claude API)
 
 A human cashier types the order the way the guest said it, in Arabic or English, into the **Cashier · AI Order Agent** panel. A Claude agent (`backend/agent.py`) turns that text into a real order:

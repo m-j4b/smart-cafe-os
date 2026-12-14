@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>لوحة لجنة التحكيم · Smart Café OS</title>
+  <link rel="stylesheet" href="/static/judges.css?v=4">
+</head>
+<body>
+  <header class="jtop">
+    <div>
+      <h1>لوحة لجنة التحكيم</h1>
+      <p class="sub"><span class="accent">الوكيل بشوف كل طاولة.</span> شغّلوا سيناريو في محاكاة Unity ثلاثية الأبعاد، وشاهدوا ردّ الوكيل الذكي والنظام فوراً.</p>
+    </div>
+    <div class="jmeta">
+      <span class="status" id="sim-status" data-mode="off"><i></i><span>جارٍ الاتصال…</span></span>
+      <span class="status" id="agent-status" data-mode="off"><i></i><span>الوكيل…</span></span>
+      <a class="jbtn ghost" href="/" target="_blank">فتح لوحة التحكم ↗</a>
+    </div>
+  </header>
+
+  <main class="jgrid">
+    <section class="jpanel span-12 daybar" aria-labelledby="d-title">
+      <div class="jhead"><h2 id="d-title">☀️ يوم عمل طبيعي كامل</h2><span class="muted">Start Normal Day · من الافتتاح للإغلاق</span></div>
+      <div class="dayrow">
+        <button class="jbtn big" id="day-start" type="button">▶ بدء يوم طبيعي</button>
+        <button class="jbtn ghost" id="day-pause" type="button" disabled>⏸ إيقاف مؤقت</button>
+        <button class="jbtn ghost" id="day-stop" type="button" disabled>⏹ إنهاء اليوم</button>
+        <label class="speed">السرعة
+          <select id="day-speed" aria-label="سرعة المحاكاة">
+            <option value="1">×1 (اليوم 8 دقائق)</option><option value="2" selected>×2</option>
+            <option value="5">×5</option><option value="10">×10</option><option value="20">×20</option>
+          </select></label>
+        <div class="dayclock"><b id="day-clock">07:00</b><small id="day-state">لم يبدأ بعد</small></div>
+      </div>
+      <div class="dayprog" aria-hidden="true"><i id="day-bar"></i></div>
+      <div class="daystats" id="day-stats"></div>
+      <p class="muted daynote">الزبائن يدخلون ويجلسون ويطلبون ويغادرون، وكاميرات الرؤية ترصد كل شيء، والوكيل يدير الطلبات والموظفين والتنظيف والمخزون.
+        أثناء اليوم شغّلوا أي سيناريو طارئ بالأسفل دون إيقاف المحاكاة.</p>
+    </section>
+    <section class="jpanel span-12" aria-labelledby="c-title">
+      <div class="jhead"><h2 id="c-title">📹 كاميرات المقهى مباشرة + YOLO</h2><span class="muted">اختاروا الكاميرا وشوفوا الاكتشاف لحظياً</span></div>
+      <div id="camview"></div>
+    </section>
+
+    <section class="jpanel span-12" aria-labelledby="jk-title">
+      <div class="jhead"><h2 id="jk-title">📊 الأرقام لحظة بلحظة</h2><span class="muted">طلبات · زبائن · إيراد · ربح · شو عم ينطلب</span></div>
+      <div id="livekpis"></div>
+    </section>
+    <section class="jpanel span-12" aria-labelledby="jc-title">
+      <div class="jhead"><h2 id="jc-title">🎮 تحكم حي: زبون ← طاولة ← حدث</h2><span class="muted">اختار نوع الزبون والطاولة وحرّك الأحداث بنفسك</span></div>
+      <div id="judgectl"></div>
+    </section>
+    <section class="jpanel span-12" aria-labelledby="host-title">
+      <div class="jhead"><h2 id="host-title">🪑 الحجوزات والانتظار والبريكات</h2><span class="muted">قرارات الوكيل حسب ضغط المقهى</span></div>
+      <div id="hostpanel"></div>
+    </section>
+
+    <section class="jpanel span-12" aria-labelledby="vc-title">
+      <div class="jhead"><h2 id="vc-title">🎤 تحكم صوتي وشات</h2><span class="muted">"شغّل سيناريو الانسكاب" · "حوّل المود لليل" · "كاميرا المطبخ"</span></div>
+      <div id="voice"></div>
+    </section>
+
+    <section class="jpanel span-12" aria-labelledby="sa-title">
+      <div class="jhead"><h2 id="sa-title">🧠 وكيل مدير الوردية</h2><span class="muted">هدف ← خطة يقسمها بنفسه ← أدوات ← موافقة المدير ← تقرير</span></div>
+      <div id="shiftagent"></div>
+    </section>
+
+
+    <section class="jpanel span-7" aria-labelledby="p-title">
+      <div class="jhead"><h2 id="p-title"><b>1</b> اختاروا شخصية الزبون</h2><span class="muted">Persona</span></div>
+      <div class="personas" id="personas" role="radiogroup" aria-label="Persona"></div>
+
+      <div class="jhead mt"><h2><b>2</b> اختاروا الطاولة</h2><span class="muted">Table</span></div>
+      <div class="tables-pick" id="table-pick" role="radiogroup" aria-label="Table"></div>
+
+      <div class="jhead mt"><h2><b>3</b> شغّلوا السيناريو</h2><span class="muted">Scenario</span></div>
+      <div class="scenarios" id="scenarios"></div>
+      <label class="agent-toggle"><input type="checkbox" id="use-agent" checked>
+        استخدام وكيل Claude لفهم طلب الزبون (عند توفر المفاتيح)</label>
+    </section>
+
+    <section class="jpanel span-12" aria-labelledby="n-title" id="nfc-panel" hidden>
+      <div class="jhead"><h2 id="n-title">📶 محاكاة لمس بطاقة NFC</h2><span class="muted">بتفتح صفحة الزبون على الطاولة</span></div>
+      <label class="agent-toggle"><input type="checkbox" id="nfc-present" checked> الزبون قاعد على الطاولة (شيلوا الإشارة لتجربة طلب وهمي من برّا)</label>
+      <div class="tables-pick" id="nfc-taps"></div>
+    </section>
+
+    <div class="jside span-5">
+    <section class="jpanel" aria-labelledby="m-title">
+      <div class="jhead"><h2 id="m-title">الصالة الآن</h2><span class="muted">اضغطوا على طاولة لاختيارها</span></div>
+      <div id="floor-banner"></div>
+      <div class="floormap" id="floormap"></div>
+      <div class="fm-legend" id="floor-legend"></div>
+    </section>
+    <section class="jpanel live" aria-labelledby="r-title">
+      <div class="jhead"><h2 id="r-title">ردّ فعل النظام مباشرة</h2><button class="jbtn small ghost" id="clear-feed" type="button">مسح</button></div>
+      <ol class="feed" id="feed" aria-live="polite">
+        <li class="empty">اضغطوا «تشغيل» على أي سيناريو، وستظهر هنا كل خطوة: الأمر لـ Unity، الحدث، وردّ الوكيل.</li>
+      </ol>
+    </section>
+    </div>
+
+    <section class="jpanel span-12" aria-labelledby="s-title">
+      <div class="jhead"><h2 id="s-title">أثر السيناريو على المقهى الآن</h2><span class="muted" id="snap-time">—</span></div>
+      <div class="kpis">
+        <div class="kpi"><span id="k-occ">–</span><small>طاولات مشغولة</small></div>
+        <div class="kpi"><span id="k-alerts">–</span><small>تنبيهات على الطاولات</small></div>
+        <div class="kpi"><span id="k-approvals">–</span><small>طلبات بانتظار الموافقة</small></div>
+        <div class="kpi"><span id="k-stock">–</span><small>أصناف منخفضة / نافدة</small></div>
+      </div>
+      <div class="floor" id="floor"></div>
+      <div class="jalerts" id="j-alerts"></div>
+      <div class="inv" id="inv"></div>
+    </section>
+  </main>
+
+  <div class="jtoast" id="toast" role="status" aria-live="polite"></div>
+  <script src="/static/api.js?v=8"></script>
+  <script src="/static/live.js?v=6"></script>
+  <script src="/static/floormap.js?v=2"></script>
+  <script src="/static/camview.js?v=6"></script>
+  <script src="/static/judges.js?v=4"></script>
+  <script>CamView.mount(document.getElementById("camview"));</script>
+  <script src="/static/shiftagent.js?v=3"></script>
+  <script>ShiftAgent.mount(document.getElementById("shiftagent"));</script>
+  <script src="/static/voice.js?v=1"></script>
+  <script>Voice.mount(document.getElementById("voice"));</script>
+  <script src="/static/ops.js?v=6"></script>
+  <script>LiveOps.mountKpis(document.getElementById("livekpis")); LiveOps.mountJudge(document.getElementById("judgectl")); LiveOps.mountHost(document.getElementById("hostpanel"));</script>
+  <script src="/static/slider.js?v=1"></script>
+  <script>Slider.build([
+    { key: "day", ar: "📅 اليوم والكاميرات", ids: ["d-title", "c-title"] },
+    { key: "live", ar: "📊 مباشر", ids: ["jk-title"] },
+    { key: "control", ar: "🎮 التحكم الحي", ids: ["jc-title", "vc-title"] },
+    { key: "host", ar: "🪑 الاستقبال والموظفين", ids: ["host-title"] },
+    { key: "agent", ar: "🧠 الوكيل", ids: ["sa-title"] },
+    { key: "more", ar: "🎬 السيناريوهات والسجل", ids: [] },
+  ], "main.jgrid");</script>
+</body>
+</html>

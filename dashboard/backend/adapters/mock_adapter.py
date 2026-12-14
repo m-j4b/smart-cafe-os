@@ -7,12 +7,12 @@ import json
 import math
 import secrets
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from .base import DataAdapter, PREP_STATUSES, TABLE_STATES
 from .. import rules
-from ..menu_loader import load_menu, stock_status
+from ..menu_loader import load_menu, load_modifiers, stock_status
 from ..vision import table_states
 
 
@@ -27,6 +27,11 @@ class MockAdapter(DataAdapter):
         with open(mock_path, encoding="utf-8") as f:
             self._seed = json.load(f)
         self._menu, self._schema = load_menu(menu_path)
+        self.menu_path = Path(menu_path)
+        try:
+            self._modifiers = load_modifiers(menu_path)
+        except Exception:
+            self._modifiers = []
         self._lock = threading.Lock()
         self.rules = self._seed["rules"]
         self.led_map = self._seed["led_map"]
@@ -35,8 +40,19 @@ class MockAdapter(DataAdapter):
         self.vision = copy.deepcopy(self._seed["vision"])
         self.approvals = {}
         self.audit = []
+        self.listener = None          # set by the app: gets every audit entry (live event bus)
+        self.lamp_for = None          # set by the app: table -> lamp (lamps.py), else the plain state colour
+        self.on_consume = None        # set by the app: pantry.consume(items) when an order is approved
+        self.clock_label = None       # set by the app: the café clock "HH:MM" (sim clock while a day runs)
+        self.started_at = _now()
+        for t in self.tables.values():
+            t["state_since"] = self.started_at
+        # Visitor counters for the KPI strip (since the server started = "today" for the mock).
+        self.entrants = sum(t["guests"] for t in self.tables.values())
+        self.arrivals = sum(1 for t in self.tables.values() if t["guests"] > 0)
         self.prep_minutes = {k: v for k, v in self._seed.get("prep_minutes", {}).items() if not k.startswith("_")}
         self._seq, self._pickup = 2000, 100
+        self._rebase_seed_times()
         for order in self.orders.values():
             self._pickup += 1
             order.setdefault("prep_status", "new")
@@ -54,6 +70,22 @@ class MockAdapter(DataAdapter):
             res = self.create_order(demo["table_id"], demo["items"], source="qr", note=demo.get("note", ""))
             if demo.get("prep_status", "new") != "new":
                 self.set_prep_status(res["order"]["order_id"], demo["prep_status"])
+        # parties already in the café at start: tables with guests or an order
+        self.arrivals = sum(1 for t in self.tables.values() if t["guests"] > 0 or t.get("active_order_id"))
+
+    def _rebase_seed_times(self):
+        """Seed orders carry a fixed date; move them to just before now (same spacing) so
+        live timers and waits read like a café that is open right now."""
+        stamps = [datetime.fromisoformat(o["created_at"]) for o in self.orders.values()]
+        if not stamps:
+            return
+        shift = datetime.now() - timedelta(minutes=3) - max(stamps)
+        move = lambda ts: (datetime.fromisoformat(ts) + shift).isoformat(timespec="seconds")
+        for o in self.orders.values():
+            o["created_at"] = move(o["created_at"])
+        for t in self.tables.values():
+            if t.get("left_behind", {}).get("detected_at"):
+                t["left_behind"]["detected_at"] = move(t["left_behind"]["detected_at"])
 
     # ---------- helpers ----------
     @property
@@ -61,26 +93,56 @@ class MockAdapter(DataAdapter):
         return {m["item_code"]: m for m in self._menu}
 
     def _log(self, event, **details):
-        self.audit.insert(0, {"ts": _now(), "event": event, **details})
+        entry = {"ts": _now(), "event": event, **details}
+        self.audit.insert(0, entry)
+        if self.listener:
+            try:
+                self.listener(dict(entry))
+            except Exception:          # the live push must never break a write
+                pass
+
+    def _set_state(self, t, new, log_same=False, **extra):
+        """Change a table's state, restart its timer and log TABLE_STATE. Caller holds the lock."""
+        old = t["state"]
+        if old != new:
+            t["state"], t["state_since"] = new, _now()
+        if old != new or log_same:
+            self._log("TABLE_STATE", table_id=t["table_id"], old=old, new=new, **extra)
+        return old != new
+
+    def _set_guests(self, t, n):
+        """Update the guest count; growth counts as new visitors for the KPI strip."""
+        old, n = int(t.get("guests") or 0), max(0, int(n))
+        if n > old:
+            self.entrants += n - old
+            if old == 0:
+                self.arrivals += 1
+        t["guests"] = n
+
+    def get_counters(self):
+        return {"entrants": self.entrants, "arrivals": self.arrivals, "started_at": self.started_at}
 
     def _route_order(self, order):
         """Pending order -> approval queue if any trigger fires, else auto-approve.
         Returns (triggers, approval_or_None)."""
         table = self.tables.get(order["table_id"])
-        triggers = rules.evaluate(order, self._menu_by_code, table, self.rules)
-        if triggers:
+        triggers = rules.evaluate(order, self._menu_by_code, table, self.rules) + order.get("holds", [])
+        order["flags"] = rules.notes(triggers)          # notes for the agent / staff, the order still goes ahead
+        if rules.blocking(triggers):
             aid = f"A-{order['order_id']}"
             self.approvals[aid] = {"approval_id": aid, "order_id": order["order_id"],
                                    "table_id": order["table_id"], "created_at": order["created_at"],
-                                   "triggers": triggers, "status": "pending",
+                                   "triggers": rules.blocking(triggers), "notes": rules.notes(triggers),
+                                   "status": "pending",
                                    "agent_summary": order.get("agent_summary", "")}
             self._log("APPROVAL_REQUESTED", approval_id=aid, order_id=order["order_id"],
-                      triggers=[t["type"] for t in triggers])
+                      table_id=order["table_id"], triggers=[t["type"] for t in triggers])
             return triggers, self.approvals[aid]
         self._apply_order(order)
         order["status"] = "approved"
         order["approval"] = "auto"
-        self._log("ORDER_AUTO_APPROVED", order_id=order["order_id"])
+        order["approved_at"] = _now()
+        self._log("ORDER_AUTO_APPROVED", order_id=order["order_id"], table_id=order["table_id"])
         return triggers, None
 
     def _apply_order(self, order):
@@ -90,17 +152,34 @@ class MockAdapter(DataAdapter):
                 raise ValueError(f"Not enough stock for {menu[it['item_code']]['name_en']}")
         for it in order["items"]:
             m = menu[it["item_code"]]
+            before = m["stock_status"]
             m["stock_qty"] -= it["qty"]
             m["stock_status"] = stock_status(m["stock_qty"], m["reorder_level"])
+            if m["stock_status"] != before and m["stock_status"] in ("LOW", "OUT"):
+                self._log("INVENTORY_LOW", item_code=m["item_code"], name=m["name_en"],
+                          stock_qty=m["stock_qty"], reorder_level=m["reorder_level"], status=m["stock_status"])
+        if self.on_consume:                    # pantry: the recipe's ingredients leave the shelf
+            try:
+                self.on_consume(order["items"])
+            except Exception:
+                pass
         t = self.tables.get(order["table_id"])
         if t and t["state"] == "Clean":
-            t["state"] = "Occupied"
+            self._set_state(t, "Occupied", by="order")
+
+    def _item_prep(self, m):
+        """Minutes to make one item: the workbook's Prep min/max (middle of the range), else the
+        category default from mock_data.json."""
+        lo, hi = int(m.get("prep_min") or 0), int(m.get("prep_max") or 0)
+        if lo or hi:
+            return math.ceil(((lo or hi) + (hi or lo)) / 2)
+        pm = self.prep_minutes
+        return pm.get(m.get("category_en"), pm.get("default", 3))
 
     def _work_min(self, o):
         """Minutes of work in one order: the slowest item, plus a little for each extra item."""
         menu, pm = self._menu_by_code, self.prep_minutes
-        per = [pm.get(menu[i["item_code"]].get("category_en"), pm.get("default", 3))
-               for i in o["items"] for _ in range(i["qty"])]
+        per = [self._item_prep(menu[i["item_code"]]) for i in o["items"] for _ in range(i["qty"])]
         return max(per, default=0) + pm.get("per_extra_item", 1) * max(len(per) - 1, 0)
 
     def _eta(self, o):
@@ -120,24 +199,59 @@ class MockAdapter(DataAdapter):
             eta -= (datetime.now() - datetime.fromisoformat(started)).total_seconds() / 60
         return max(1, math.ceil(eta))
 
+    def _steps(self, o):
+        """Confirmed tracking steps (specs.txt §1): a step is done only once the backend has done it.
+        available -> registered (pickup no) -> preparing -> delivered."""
+        h, st = o.get("prep_history", {}), o["status"]
+        menu = self._menu_by_code
+        in_stock = all(menu.get(i["item_code"], {}).get("stock_qty", 0) >= i["qty"] for i in o["items"])
+        available = st == "approved" or (st == "pending" and in_stock)
+        delivered_at = h.get("picked_up")
+        preparing_at = h.get("preparing") or h.get("almost_ready") or h.get("ready") or delivered_at
+        return [
+            {"key": "available", "label_ar": "متوفر", "done": available,
+             "at": o["created_at"] if available else None, "failed": st == "rejected" or (st == "pending" and not in_stock)},
+            {"key": "registered", "label_ar": f"سُجّل (رقم {o.get('pickup_no')})", "done": st == "approved",
+             "at": o.get("approved_at") if st == "approved" else None, "waiting": st == "pending"},
+            {"key": "preparing", "label_ar": "قيد التحضير", "done": bool(preparing_at) and st == "approved",
+             "at": preparing_at, "ready": bool(h.get("ready") or delivered_at)},
+            {"key": "delivered", "label_ar": "سُلّم", "done": bool(delivered_at), "at": delivered_at},
+        ]
+
     def _order_view(self, order_id):
         o = self.orders.get(order_id)
         if not o:
             return None
         lines, subtotal, total = rules.order_totals(o, self._menu_by_code)
         return {"order_id": o["order_id"], "table_id": o["table_id"], "status": o["status"],
-                "approval": o.get("approval"), "created_at": o["created_at"],
+                "approval": o.get("approval"), "created_at": o["created_at"], "clock": o.get("clock"),
                 "discount_pct": o.get("discount_pct", 0), "items": lines,
                 "subtotal_jod": subtotal, "total_jod": total,
                 "source": o.get("source", "cashier"), "note": o.get("note", ""),
                 "pickup_no": o.get("pickup_no"), "prep_status": o.get("prep_status", "new"),
                 "prep_updated_at": o.get("prep_updated_at", o["created_at"]),
                 "prep_history": dict(o.get("prep_history", {})), "eta_min": self._eta(o),
+                "steps": self._steps(o), "flags": list(o.get("flags", [])),
                 "approval_id": f"A-{o['order_id']}" if f"A-{o['order_id']}" in self.approvals else None}
 
     # ---------- menu ----------
     def get_menu(self):
         return self._menu
+
+    def set_offer(self, item_code, pct=None, label_ar=""):
+        """Time-limited offer price (end-of-day bakery, promo). pct None/0 ends it. The list price never changes."""
+        with self._lock:
+            m = self._menu_by_code.get(item_code)
+            if not m:
+                raise KeyError(item_code)
+            if pct:
+                m["offer_pct"] = float(pct)
+                m["offer_price_jod"] = round(float(m["price_jod"]) * (1 - float(pct) / 100), 3)
+                m["offer_label_ar"] = label_ar
+            else:
+                for k in ("offer_pct", "offer_price_jod", "offer_label_ar"):
+                    m.pop(k, None)
+            return dict(m)
 
     def get_menu_schema(self):
         return self._schema
@@ -154,8 +268,10 @@ class MockAdapter(DataAdapter):
                        if a["table_id"] == t["table_id"] and a["status"] == "pending"]
             out.append({
                 "table_id": t["table_id"], "seats": t["seats"], "state": t["state"],
+                "state_since": t.get("state_since"),
                 "occupied": t["guests"] > 0, "guests": t["guests"],
-                "led": self.led_map.get(t["state"], {"color": "off", "hex": "#9ca3af", "blink": False}),
+                "led": (self.lamp_for(t["table_id"]) if self.lamp_for else None)
+                       or self.led_map.get(t["state"], {"color": "off", "hex": "#9ca3af", "blink": False}),
                 "accessibility": t.get("accessibility", []), "guest_needs": t.get("guest_needs", []),
                 "declared_allergies": declared, "order_allergens": order_allergens,
                 "allergen_conflicts": conflicts, "left_behind": t.get("left_behind"),
@@ -170,7 +286,7 @@ class MockAdapter(DataAdapter):
         return t
 
     def create_order(self, table_id, items, discount_pct=0.0, declared_allergies=None,
-                     guests=None, note="", source="cashier", agent_summary=""):
+                     guests=None, note="", source="cashier", agent_summary="", holds=None):
         """New order from the cashier/agent. Goes through the same approval rules."""
         menu = self._menu_by_code
         if table_id not in self.tables:
@@ -193,13 +309,14 @@ class MockAdapter(DataAdapter):
                 if a and a.lower() not in {d.lower() for d in t["declared_allergies"]}:
                     t["declared_allergies"].append(a)
             if guests:
-                t["guests"] = int(guests)
+                self._set_guests(t, guests)
             self._seq += 1
             self._pickup += 1
             now = _now()
             order = {"order_id": f"O-{self._seq}", "table_id": table_id, "created_at": now,
+                     "clock": self.clock_label() if self.clock_label else now[11:16],
                      "discount_pct": float(discount_pct or 0), "items": clean, "status": "pending",
-                     "source": source, "note": note, "agent_summary": agent_summary,
+                     "source": source, "note": note, "agent_summary": agent_summary, "holds": list(holds or []),
                      "pickup_no": self._pickup, "prep_status": "new", "prep_updated_at": now,
                      "prep_history": {"new": now}, "token": secrets.token_urlsafe(12)}
             self.orders[order["order_id"]] = order
@@ -245,17 +362,16 @@ class MockAdapter(DataAdapter):
             self._log("PREP_STATUS", order_id=order_id, table_id=o["table_id"], old=old, new=status)
         return self._order_view(order_id)
 
-    def set_table_state(self, table_id, state):
+    def set_table_state(self, table_id, state, by="staff"):
         if state not in TABLE_STATES:
             raise ValueError(f"Unknown state {state}")
         with self._lock:
             t = self.tables.get(table_id)
             if not t:
                 raise KeyError(table_id)
-            old, t["state"] = t["state"], state
             if state == "Clean":
                 t.pop("left_behind", None)
-            self._log("TABLE_STATE", table_id=table_id, old=old, new=state)
+            self._set_state(t, state, log_same=True, **({} if by == "staff" else {"by": by}))
         return next(x for x in self.get_tables() if x["table_id"] == table_id)
 
     # ---------- approvals ----------
@@ -280,13 +396,63 @@ class MockAdapter(DataAdapter):
             if decision == "approve":
                 self._apply_order(order)          # raises if stock ran out meanwhile
                 order["status"], order["approval"] = "approved", "human"
+                order["approved_at"] = _now()
             else:
                 order["status"], order["approval"] = "rejected", "human"
             a.update(status="approved" if decision == "approve" else "rejected",
                      decided_at=_now(), note=note)
             self._log("APPROVAL_DECIDED", approval_id=approval_id, order_id=order["order_id"],
+                      table_id=order["table_id"],
                       decision=a["status"], note=note)
         return {**a, "order": self._order_view(a["order_id"])}
+
+    def edit_approval(self, approval_id, items, discount_pct=None, note=""):
+        """Manager edits a pending order (quantities, remove/add items, discount) before deciding.
+        The order stays in the queue; its triggers are evaluated again on the new content."""
+        menu = self._menu_by_code
+        clean = []
+        for it in items or []:
+            code, qty = str(it.get("item_code", "")), int(it.get("qty", 0))
+            if code not in menu:
+                raise ValueError(f"Unknown item_code {code}")
+            if qty == 0:
+                continue                                   # qty 0 = remove the line
+            if not 1 <= qty <= 50:
+                raise ValueError(f"Invalid qty {qty} for {code}")
+            clean.append({"item_code": code, "qty": qty})
+        if not clean:
+            raise ValueError("The order would be empty: reject it instead")
+        if discount_pct is not None and not 0 <= float(discount_pct) < 1:
+            raise ValueError("discount_pct must be between 0 and 1")
+        with self._lock:
+            a = self.approvals.get(approval_id)
+            if not a:
+                raise KeyError(approval_id)
+            if a["status"] != "pending":
+                raise ValueError(f"{approval_id} is already {a['status']}")
+            order = self.orders[a["order_id"]]
+            before = [f"{i['item_code']}x{i['qty']}" for i in order["items"]]
+            order["items"] = clean
+            if discount_pct is not None:
+                order["discount_pct"] = float(discount_pct)
+            allt = rules.evaluate(order, menu, self.tables.get(order["table_id"]), self.rules) + order.get("holds", [])
+            a["triggers"], a["notes"], order["flags"] = rules.blocking(allt), rules.notes(allt), rules.notes(allt)
+            a["edited_at"], a["edit_note"] = _now(), note
+            a["edits"] = int(a.get("edits") or 0) + 1
+            self._log("APPROVAL_EDITED", approval_id=approval_id, order_id=order["order_id"],
+                      table_id=order["table_id"], before=before,
+                      after=[f"{i['item_code']}x{i['qty']}" for i in clean], note=note,
+                      triggers=[t["type"] for t in a["triggers"]])
+        return {**a, "order": self._order_view(a["order_id"])}
+
+    def get_modifiers(self):
+        return self._modifiers
+
+    def start_new_day(self):
+        with self._lock:
+            for m in self._menu:
+                m["stock_start"], m["received"] = m["stock_qty"], 0
+            self._log("DAY_OPENED", items=len(self._menu))
 
     # ---------- vision ----------
     def get_vision(self):
@@ -303,18 +469,101 @@ class MockAdapter(DataAdapter):
             self.vision = {**payload, "timestamp": payload.get("timestamp") or now, "table_states": states}
             for tid, s in states.items():
                 t = self.tables[tid]
-                t["guests"] = s["guests"]
+                self._set_guests(t, s["guests"])
                 if s["left_behind"]:
                     t["left_behind"] = {"object": s["left_behind"], "detected_at": now}
                 else:
                     t.pop("left_behind", None)
-                if t["state"] != s["state"]:
-                    changed[tid] = [t["state"], s["state"]]
-                    self._log("TABLE_STATE", table_id=tid, old=t["state"], new=s["state"], by="camera")
-                    t["state"] = s["state"]
+                old = t["state"]
+                extra = {"object": s["left_behind"]} if s["left_behind"] else {}
+                if self._set_state(t, s["state"], by="camera", **extra):
+                    changed[tid] = [old, s["state"]]
             self._log("VISION_INGEST", camera=payload.get("camera"), n=len(payload["detections"]),
                       tables=len(states), changed=len(changed))
         return {**self.vision, "changed": changed}
 
     def get_audit(self):
         return self.audit[:200]
+
+    # ---------- simulation hooks (Judges panel / Unity) ----------
+    def log_event(self, event, **details):
+        with self._lock:
+            self._log(event, **details)
+
+    def seat_guests(self, table_id, guests, needs=None, persona=""):
+        with self._lock:
+            t = self.tables.get(table_id)
+            if not t:
+                raise KeyError(table_id)
+            if t["state"] != "Occupied":       # a new party: count everyone who walked in
+                t["guests"] = 0
+            self._set_guests(t, max(1, min(int(guests or 1), 20)))
+            t["guest_needs"] = list(needs or [])
+            t.pop("left_behind", None)
+            self._log("GUEST_SEATED", table_id=table_id, guests=t["guests"], persona=persona, by="sim")
+            self._set_state(t, "Occupied", by="sim")
+        return self.get_table(table_id)
+
+    def guests_left(self, table_id, by="sim"):
+        """The party left: table empty, needs cleaning, its order no longer shown as active."""
+        with self._lock:
+            t = self.tables.get(table_id)
+            if not t:
+                raise KeyError(table_id)
+            t["guests"], t["guest_needs"], t["active_order_id"] = 0, [], None
+            t["declared_allergies"] = []
+            self._set_state(t, "Needs Cleaning", log_same=True, by=by)
+        return self.get_table(table_id)
+
+    def vision_set_table(self, table_id, state, guests, **evidence):
+        """The cameras decided a table's state (table_vision.py). Logged as TABLE_STATE by=camera."""
+        if state not in TABLE_STATES:
+            raise ValueError(f"Unknown state {state}")
+        with self._lock:
+            t = self.tables.get(table_id)
+            if not t:
+                raise KeyError(table_id)
+            if state == "Occupied":
+                self._set_guests(t, max(1, int(guests or 1)))
+            else:
+                t["guests"] = 0
+                if state == "Needs Cleaning":
+                    t["active_order_id"] = None
+            changed = self._set_state(t, state, by="camera", **evidence)
+        return changed
+
+    def record_entry(self, guests, wheelchair=False, by="camera"):
+        """Door camera saw people come in (counted as visitors when they sit down)."""
+        self.log_event("DOOR_ENTRY", guests=int(guests or 1), wheelchair=bool(wheelchair), by=by)
+
+    def report_left_behind(self, table_id, obj, by="sim"):
+        with self._lock:
+            t = self.tables.get(table_id)
+            if not t:
+                raise KeyError(table_id)
+            t["left_behind"] = {"object": obj, "detected_at": _now()}
+            t["guests"] = 0
+            self._set_state(t, "Left Behind", log_same=True, by=by, object=obj)
+        return self.get_table(table_id)
+
+    def restock(self, items, supplier="", by="sim"):
+        menu = self._menu_by_code
+        changes = []
+        with self._lock:
+            for it in items:
+                code, qty = str(it.get("item_code", "")), int(it.get("qty", 0))
+                if code not in menu:
+                    raise ValueError(f"Unknown item_code {code}")
+                if not 1 <= qty <= 500:
+                    raise ValueError(f"Invalid qty {qty} for {code}")
+            for it in items:
+                m = menu[it["item_code"]]
+                old = m["stock_qty"]
+                m["stock_qty"] = old + int(it["qty"])
+                m["received"] = int(m.get("received") or 0) + int(it["qty"])
+                m["stock_status"] = stock_status(m["stock_qty"], m["reorder_level"])
+                changes.append({"item_code": m["item_code"], "name_en": m["name_en"], "name_ar": m.get("name_ar"),
+                                "old": old, "new": m["stock_qty"], "stock_status": m["stock_status"]})
+            self._log("INVENTORY_RESTOCK", supplier=supplier, by=by,
+                      items=[f"{c['item_code']}+{c['new'] - c['old']}" for c in changes])
+        return changes

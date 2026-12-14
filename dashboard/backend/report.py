@@ -13,7 +13,7 @@ import anthropic
 
 from .agent import MODEL, PRICES
 
-SOURCE_AR = {"qr": "QR الطاولات", "agent": "الوكيل الذكي", "cashier": "الكاشير"}
+SOURCE_AR = {"qr": "جلسة NFC على الطاولة", "waiter": "النادل على الطاولة", "agent": "الوكيل الذكي", "cashier": "الكاشير", "unity": "النادل على الطاولة"}
 
 
 def _minutes(a, b):
@@ -35,7 +35,7 @@ def build_report(data):
     waits = [_minutes(o["created_at"], o["prep_history"]["ready"])
              for o in served if "ready" in o.get("prep_history", {})]
     triggers = Counter(t["type"] for a in approvals for t in a["triggers"])
-    allergen = [a for a in approvals if any(t["type"] == "allergen" for t in a["triggers"])]
+    allergen = [o for o in orders if any(t["type"] == "allergen" for t in o.get("flags") or [])]
 
     return {
         "generated_at": datetime.now().isoformat(timespec="seconds"),
@@ -60,7 +60,7 @@ def build_report(data):
         },
         "allergen_checks": {
             "caught": len(allergen),
-            "blocked": sum(a["status"] == "rejected" for a in allergen),
+            "blocked": sum(o["status"] == "rejected" for o in allergen),
         },
         "stock_out": [m["name_ar"] or m["name_en"] for m in menu if m["stock_status"] == "OUT"],
         "stock_low": [{"name": m["name_ar"] or m["name_en"], "left": m["stock_qty"]}

@@ -1,6 +1,67 @@
-﻿.venv/
+﻿# ---- Python ----
+.venv/
+venv/
 __pycache__/
 *.pyc
+.pytest_cache/
+
+# ---- secrets (never commit keys) ----
 .env
-.claude/
+*.env
+!.env.example
+**/nfc_secret.txt
+**/vapid*.pem
+
+# ---- runtime data written by the server ----
 smart_cafe.db
+dashboard/data/decision_log.jsonl
+dashboard/data/loyalty.json
+dashboard/data/reports/
+dashboard/data/models/_packed/
+yolov8n.pt
+
+# ---- YOLO: commit the packed .pt files, not the unzipped folders ----
+yolo/best/
+yolo/Tables/
+yolo/tables/
+
+# ---- Unity (Library/Temp/Logs are rebuilt when the project opens) ----
+unity/**/[Ll]ibrary/
+unity/**/[Tt]emp/
+unity/**/[Oo]bj/
+unity/**/[Bb]uild/
+unity/**/[Bb]uilds/
+unity/**/[Ll]ogs/
+unity/**/[Uu]ser[Ss]ettings/
+unity/**/[Mm]emoryCaptures/
+unity/**/Assets/_Recovery/
+unity/**/*.csproj
+unity/**/*.sln
+unity/**/*.pidb
+unity/**/*.booproj
+unity/**/*.svd
+unity/**/*.pdb
+unity/**/*.mdb
+unity/**/*.opendb
+unity/**/*.VC.db
+unity/**/*.apk
+unity/**/*.aab
+unity/**/*.unitypackage
+
+# ---- Blender backups ----
+*.blend1
+*.blend2
+
+# ---- big files: upload to a GitHub Release instead ----
+release/
+*.zip
+
+# ---- misc ----
+.claude/
+.vs/
+.idea/
+.vscode/
+Thumbs.db
+.DS_Store
+# competition guide (not ours to publish)
+RoboCraft_*.pdf
