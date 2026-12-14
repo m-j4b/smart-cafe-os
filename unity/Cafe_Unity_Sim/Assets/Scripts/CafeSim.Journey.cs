@@ -178,8 +178,15 @@ public partial class CafeSim
         var path = j.bay ? CarToDoor(j.bay) : (CityLife.I && CityLife.I.Ready ? new[] { B(7f, -4.75f), B(7f, -1.6f), Door } : new[] { Door });
         var back = j.bay ? path.Reverse().Skip(1).Append(BehindCar(j.bay)).ToArray() : new[] { B(7f, -1.6f), SidewalkSpot() };
         foreach (var g in j.group) if (g) g.exitPath = back;
-        yield return WalkGroup(j.group, path);
-        j.entered = true;
+        var assist = DetectWheelchair(j.group, j.cmd, j.id);
+        if (assist != null && !j.bay && path.Length > 1)
+        {   // بيوقف برّا الباب لحد ما الموظف ييجي يستقبله
+            yield return WalkGroup(j.group, path.Take(path.Length - 1).Append((Door - InDir * 0.9f).With(y: floorY)).ToArray());
+            yield return WaitForHost(assist);
+            yield return WalkGroup(j.group, new[] { path[path.Length - 1] });
+        }
+        else { yield return WalkGroup(j.group, path); if (assist != null) yield return WaitForHost(assist); }
+        if (assist != null) StartCoroutine(Delayed(20f, MarkAssistDone(assist)));        j.entered = true;
         Ev("customer_entered", null, j.cmd, new J().N("guests", j.group.Count(g => g)).S("camera", "door_cam").S("journey_id", j.id));
     }
 

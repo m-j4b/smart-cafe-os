@@ -5,7 +5,7 @@
       -> every cycle brain.Planner reads the café (tables from the cameras, staff calls, stock, suppliers, approvals)
          and picks actions with a reason and a priority
       -> the executor runs each action through a real tool: tasks to the 3D staff (Unity), table LEDs (Unity + Arduino),
-         messages (dashboard + Telegram), stock coverage, purchase-order drafts, offers, report files, decision log
+         messages (dashboard manager inbox + optional email), stock coverage, purchase-order drafts, offers, report files, decision log
       -> reads each result: only a successful tool counts as done; a task that misses its deadline is escalated
       -> sensitive actions (purchase orders, big discounts) STOP at the manager: approve / edit / reject
 Limits are enforced in code (data/agent_config.json), not by a prompt.
@@ -15,8 +15,6 @@ import json
 import os
 import threading
 import time
-import urllib.parse
-import urllib.request
 from collections import deque
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -65,9 +63,9 @@ DUTY_TASKS = {"put_away_delivery", "prep_mise", "restock_bar", "wipe_tables", "c
 # the agent's tools: what each one does and where the action lands (outside the chat)
 TOOL_INFO = {
     "task_assign": ("مهمة لموظف", "يكلّف موظف بمهمة (تنظيف، انسكاب، حساب، تسليم...)", "Unity: الموظف يتحرك فعلياً"),
-    "escalate": ("تصعيد للمدير", "مهمة تجاوزت المهلة: يبلغ المدير", "لوحة المدير + Telegram"),
+    "escalate": ("تصعيد للمدير", "مهمة تجاوزت المهلة: يبلغ المدير", "صندوق المدير بالداشبورد (صوت + إشعار المتصفح)"),
     "led_set": ("لمبة الطاولة", "يغيّر لون لمبة الطاولة حسب حالتها", "Unity + Arduino (اختياري)"),
-    "message_send": ("رسالة", "رسالة للموظفين أو المدير", "اللوحة + Telegram (اختياري)"),
+    "message_send": ("رسالة", "رسالة للموظفين أو المدير", "صندوق المدير + ساعات الموظفين (+ إيميل اختياري)"),
     "order_purchase_draft": ("مسودة طلبية", "يجهّز طلبية شراء للمورّد", "نظام المشتريات (بموافقة المدير)"),
     "offer_create": ("إنشاء عرض", "عرض على صنف راكد ضمن حد الربح", "القائمة (الخصم الكبير بموافقة)"),
     "flag_recommend_set": ("إيقاف/تشغيل ترشيح", "يوقف ترشيح صنف قرب يخلص (بدون حذف)", "صفحة طلب الزبون"),
@@ -132,6 +130,7 @@ class ShiftAgent:
         self.error = ""
         self.cost_usd = 0.0
         self.busy = False
+        self.inbox_mgr = deque(maxlen=100)     # what the agent told the manager (dashboard inbox)
         self._wake = None
         self._task = None
         self._last_run = 0.0
@@ -161,7 +160,8 @@ class ShiftAgent:
                 "runs": list(self.runs)[:12], "tasks": sorted(self.tasks.values(), key=lambda t: t["id"], reverse=True)[:20],
                 "approvals": sorted(self.approvals.values(), key=lambda a: a["created_at"], reverse=True)[:20],
                 "offers": list(self.offers.values()), "recommend_off": self.recommend_off, "risks": self.risks,
-                "reports": self.reports[:10], "config": self.cfg, "pending_events": len(self.inbox)}
+                "reports": self.reports[:10], "config": self.cfg, "pending_events": len(self.inbox),
+                "manager_inbox": list(self.inbox_mgr)[:15]}
 
     async def push(self):
         if self.to_dash:
@@ -886,7 +886,7 @@ class ShiftAgent:
         return {"ok": True, "task_id": tid, "sent_to": "3D staff (Unity)", "table": t}
 
     def _escalate(self, a):
-        """A task missed its deadline: tell the manager (dashboard + Telegram) and remember it was escalated."""
+        """A task missed its deadline: tell the manager (dashboard inbox) and remember it was escalated."""
         task = self.tasks.get(a["task_id"])
         if not task:
             raise KeyError(a["task_id"])
@@ -895,18 +895,40 @@ class ShiftAgent:
         return {"ok": True, "task_id": task["id"], "escalated_to": "manager", "delivered": out["delivered"]}
 
     def _message_send(self, a):
+        """Messages reach people inside the café system: the manager's inbox on the dashboard (sound + browser
+        notification), staff watches for staff. Email only if the owner set SMTP in .env (never required)."""
         text = a["text_ar"][:500]
+        to = a.get("to") or "manager"
         channels = ["dashboard"]
-        self._async(self.to_dash({"type": "notice", "kind": "info", "ts": _now(), "to": a["to"],
-                                  "text_ar": f"🧠 الوكيل ← {a['to']}: {text}"}))
-        token, chat = os.getenv("TELEGRAM_BOT_TOKEN"), os.getenv("TELEGRAM_CHAT_ID")
-        if token and chat:
+        note = {"id": f"MN-{len(self.inbox_mgr) + 1}", "ts": _now(), "clock": self._clock(), "to": to, "text_ar": text,
+                "urgent": text.startswith(("⏱️", "🚨", "⚠️")) or to == "manager", "read": False}
+        self.inbox_mgr.appendleft(note)
+        self._async(self.to_dash({"type": "notice", "kind": "warn" if note["urgent"] else "info", "ts": note["ts"], "to": to,
+                                  "manager": to == "manager", "id": note["id"], "text_ar": f"🧠 الوكيل ← {to}: {text}"}))
+        w = getattr(self, "watches", None)
+        if w is not None and to != "manager":
             try:
-                body = urllib.parse.urlencode({"chat_id": chat, "text": f"[{a['to']}] {text}"}).encode()
-                urllib.request.urlopen(f"https://api.telegram.org/bot{token}/sendMessage", body, timeout=6).read()
-                channels.append("telegram")
-            except Exception as e:
-                channels.append(f"telegram failed: {e}"[:80])
+                hall = [sid for sid in (self.day.hall_staff() if self.day else [])]
+                for sid in (hall if to in ("staff", "hall", "all") else [to] if to in getattr(self.day.host, "staff", {}) else []):
+                    w.notify(sid, text[:120], "📣 من الوكيل")
+                channels.append("watches")
+            except Exception:
+                pass
+        if to == "manager" and os.getenv("CAFE_SMTP_HOST") and os.getenv("CAFE_MANAGER_EMAIL"):
+            try:
+                import smtplib
+                from email.message import EmailMessage
+                m = EmailMessage()
+                m["Subject"], m["From"], m["To"] = "Smart Café: تنبيه من الوكيل", os.getenv("CAFE_SMTP_USER", "cafe@localhost"), os.environ["CAFE_MANAGER_EMAIL"]
+                m.set_content(text)
+                with smtplib.SMTP(os.environ["CAFE_SMTP_HOST"], int(os.getenv("CAFE_SMTP_PORT", "587")), timeout=6) as srv:
+                    srv.starttls()
+                    if os.getenv("CAFE_SMTP_USER"):
+                        srv.login(os.environ["CAFE_SMTP_USER"], os.getenv("CAFE_SMTP_PASSWORD", ""))
+                    srv.send_message(m)
+                channels.append("email")
+            except Exception:
+                channels.append("email failed")
         return {"ok": True, "delivered": channels}
 
     def _led_set(self, a):

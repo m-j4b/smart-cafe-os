@@ -256,6 +256,9 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
                     except Exception:
                         pass
             return {"ok": True}
+        if ev.event in ("staff_break", "accessibility_detected", "host_at_door", "guest_assisted") and day.running:
+            await on_floor_event(ev.event, p, (ev.table or "").upper() or None)
+            return {"ok": True}
         sp = getattr(day, "spills", None)
         if sp is not None and ev.event in ("spill_detected", "spill_cleaned", "task_started") and not ev.table \
                 and p.get("spill_id"):                   # Unity: a puddle on the floor (aisle, counter, entrance)
@@ -689,10 +692,46 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
         if ev.command_id:
             hub.pending.pop(ev.command_id, None)
         r = await handle_event(ev, "unity")
-        return {"ok": r["kind"] != "error", "reaction": r}
+        return {"ok": r.get("kind") != "error", "reaction": r}
 
     U_STATE = {"free": "Clean", "occupied": "Occupied", "dirty": "Needs Cleaning", "spill": "Spill Alert",
                "lost": "Left Behind"}
+
+    assists = {}
+
+    async def on_floor_event(event, p, table):
+        """Unity: staff resting on the storage bench, a guest who needs help seen outside, the host reaching them."""
+        sid = p.get("staff_id")
+        if event == "staff_break":
+            where = {"storage_bench": "مقعد الاستراحة بالمخزن"}.get(p.get("place"), p.get("place") or "الاستراحة")
+            await day.agent(f"{sid or 'موظف'} بالبريك", [f"🪑 {'قاعد على' if p.get('status') == 'seated' else 'رايح على'} {where}",
+                                                       "📷 كاميرا المخزن شافته · الوكيل غطّى مكانه بالقاعة"], "info", None, None)
+            return
+        aid = str(p.get("assist_id") or "")
+        if event == "accessibility_detected":
+            if aid in assists:
+                return
+            need = {"wheelchair": "كرسي متحرك", "blind": "زبون كفيف"}.get(p.get("need"), p.get("need") or "مساعدة")
+            free = day.free_staff()
+            host = "C" if not free and "C" in day.host.staff else (free[0] if free else (day.hall_staff() or [None])[0])
+            assists[aid] = {"staff": host, "need": need, "at": day.clock}
+            table = table or day.free_table(int(p.get("guests") or 1), accessible=True)
+            await day.agent(f"استقبال عالباب: {need}", [
+                f"📷 {p.get('camera') or 'الكاميرا الخارجية'} شافت {need} {p.get('location_ar') or 'جاي عالمدخل'} (بيوصل خلال {p.get('eta_s', '?')} ث)",
+                f"🧑‍🍳 الوكيل بعت {host or 'موظف'} يستقبله ويفتحله الطريق" + (f" ويجهّز {table} المهيأة" if table else "")],
+                "warn", table, "assist_entry", staff_id=host, assist_id=aid, need=p.get("need"))
+            if getattr(day, "watches", None) and host:
+                day.watches.notify(host, f"{need} عالباب: استقبله" + (f" ووصّله لـ {table}" if table else ""), "♿ استقبال", urgent=True)
+            return
+        a = assists.get(aid, {})
+        if event == "host_at_door":
+            took = (day.clock - a["at"]) if a.get("at") is not None else None
+            await day.agent(f"{sid or a.get('staff') or 'الموظف'} وصل الباب ✓", [
+                "📷 كاميرا الباب شافت الموظف عند المدخل" + (f" · بعد {took:.1f} د من الاكتشاف" if took is not None else "")], "ok", None, None)
+        elif event == "guest_assisted":
+            await day.agent(f"الزبون قعد مرتاح على {table or 'طاولته'} ✓", [
+                f"♿ {sid or a.get('staff') or 'الموظف'} وصّله للطاولة المهيأة · الاستقبال تم"], "ok", table, None)
+            assists.pop(aid, None)
 
     async def sync_unity_state(msg):
         """Unity's table list -> server. The cameras still decide: a table the cameras cover right now is left to

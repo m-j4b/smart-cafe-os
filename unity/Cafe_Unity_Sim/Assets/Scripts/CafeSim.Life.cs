@@ -244,7 +244,7 @@ public partial class CafeSim
         var p = t.spill.transform.position;
         var stand = p + (p - t.transform.position).With(y: 0).normalized * 0.75f;
         yield return c.GoTo(stand);
-        var sign = Prop.WetFloorSign(stand + Right * 0.5f);
+        var sign = wetSigns.TryGetValue(t.id, out var ex) && ex ? ex : Prop.WetFloorSign(stand + Right * 0.5f);
         if (t.spill) StartCoroutine(ShrinkAway(t.spill, 3.3f));          // البقعة بتصغر وهو بيمسح
         yield return c.MopAt(p, 3.5f);
         if (t.spill) Destroy(t.spill);
@@ -257,7 +257,7 @@ public partial class CafeSim
         yield return c.WipeAt(t.TopCenter, 2f);
         t.SetState(t.guests.Count > 0 ? TableState.Occupied : TableState.Free);
         Ev("spill_cleaned", t.id, dayCmdId, null);
-        Destroy(sign, 10f);
+        KeepWetSign(t.id, sign);
         if (cup) { c.DropCarry(); }
     }
 
@@ -294,17 +294,17 @@ public partial class CafeSim
     readonly Dictionary<string, FloorSpill> floorSpills = new Dictionary<string, FloorSpill>();
     int spillSeq;
 
-    FloorSpill MakeFloorSpill(string area, string cmd)
+    FloorSpill MakeFloorSpill(string area, string cmd, string forcedId = null, Vector3? near = null)
     {
-        if (floorSpills.Count >= 3) return null;
+        if (floorSpills.Count >= 3 && forcedId == null) return null;
         var opts = new List<(string area, string ar, Vector3 p, string cam)>();
         foreach (var l in lanes) if (l) opts.Add(("aisle", "الممر بين الطاولات", l.position, "table_cam"));
         opts.Add(("counter", "قدّام شباك الطلبات", PassHallSide - Fwd * 0.9f, "counter_cam"));
         opts.Add(("entrance", "عند المدخل", (Door + InDir * 1.6f).With(y: floorY), "door_cam"));
         var pick = opts.Where(o => area == null || o.area == area).OrderBy(_ => Random.value).FirstOrDefault();
-        if (pick.ar == null) return null;
+        if (near.HasValue) pick = ("aisle", "جنب الطاولة", near.Value, "table_cam");
         var pos = (pick.p + new Vector3(Random.Range(-0.4f, 0.4f), 0, Random.Range(-0.4f, 0.4f))).With(y: floorY + 0.003f);
-        var s = new FloorSpill { id = "SP" + (++spillSeq), area = pick.area, pos = pos, cmd = cmd ?? dayCmdId };
+        var s = new FloorSpill { id = forcedId ?? "SP" + (++spillSeq), area = pick.area, pos = pos, cmd = cmd ?? dayCmdId };
         s.puddle = SpillModel("SpillPuddle", "FloorSpill_" + s.id);
         s.puddle.transform.position = pos; s.puddle.transform.rotation = Quaternion.Euler(0, Random.Range(0, 360f), 0);
         s.puddle.transform.localScale *= Random.Range(0.7f, 1.25f);
@@ -344,7 +344,7 @@ public partial class CafeSim
         var stand = s.pos + dir.normalized * 0.8f;
         yield return c.GoTo(stand);
         c.walker.FaceNow(s.pos);
-        s.sign = Prop.WetFloorSign(s.pos + Vector3.Cross(Vector3.up, dir.normalized) * 0.7f);
+        s.sign = wetSigns.TryGetValue(s.id, out var ex) && ex ? ex : Prop.WetFloorSign(s.pos + Vector3.Cross(Vector3.up, dir.normalized) * 0.7f);
         Ev("task_started", null, s.cmd, new J().S("action", "clean_spill").S("spill_id", s.id).S("staff_id", c.staffId));
         if (s.cup) { c.Carry(s.cup, false); s.cup = null; }
         StartCoroutine(ShrinkAway(s.puddle, 4.5f));
@@ -354,7 +354,7 @@ public partial class CafeSim
         floorSpills.Remove(s.id);
         Ev("spill_cleaned", null, s.cmd, new J().S("spill_id", s.id).S("area", s.area).S("staff_id", c.staffId).S("camera", "table_cam"));
         var sign = s.sign; s.sign = null;
-        if (sign) Destroy(sign, 20f);                                     // اليافطة بتضل لحد ما الأرض تنشف
+        KeepWetSign(s.id, sign);                                          // اليافطة بتضل لحد ما الأرض تنشف (الوكيل بيبعت remove_wet_sign)
     }
 
     IEnumerator FloorSpillFallback(FloorSpill s)
@@ -364,6 +364,93 @@ public partial class CafeSim
         if (floorSpills.ContainsKey(s.id) && !s.cleaning) CleanFloorSpill(s, null);   // الوكيل ما قرر: أقرب موظف صالة
     }
 
+    // ================================================================ أوامر الوكيل: يافطة أرض مبلولة / انسكاب من زر الحكم / فحص الفاتورة
+    readonly Dictionary<string, GameObject> wetSigns = new Dictionary<string, GameObject>();
+
+    void KeepWetSign(string key, GameObject sign)
+    {
+        if (!sign) return;
+        wetSigns[key] = sign;
+        StartCoroutine(WetSignFallback(key, sign));
+    }
+    IEnumerator WetSignFallback(string key, GameObject sign)
+    {   // بدون وكيل: بتنشال بعد 20 ثانية. مع الوكيل: بيستنى remove_wet_sign (أقصى 4 دقايق)
+        float wait = net && net.Connected ? 240f : 20f, t0 = Time.unscaledTime;
+        while (sign && Time.unscaledTime - t0 < wait) yield return null;
+        if (sign) { Destroy(sign); }
+        if (wetSigns.TryGetValue(key, out var s) && s == sign) wetSigns.Remove(key);
+    }
+
+    Vector3? SpillSpot(ServerMsg m, CafeTable t)
+    {
+        if (!string.IsNullOrEmpty(m.spill_id) && floorSpills.TryGetValue(m.spill_id, out var fs)) return fs.pos;
+        if (t && t.spill) return t.spill.transform.position;
+        if (t) return t.ServicePos;
+        return null;
+    }
+
+    void PlaceWetSign(ServerMsg m, CafeTable t)
+    {
+        var key = !string.IsNullOrEmpty(m.spill_id) ? m.spill_id : t ? t.id : null;
+        var p = SpillSpot(m, t);
+        if (key == null || !p.HasValue || (wetSigns.TryGetValue(key, out var ex) && ex)) return;
+        var w = PickStaff(m, StaffRole.Cleaner, StaffRole.Waiter);
+        if (w) w.EnqueueUrgent(PlaceSignTask(w, key, p.Value, m));
+    }
+    IEnumerator PlaceSignTask(StaffAgent w, string key, Vector3 p, ServerMsg m)
+    {
+        var side = Vector3.Cross(Vector3.up, (w.transform.position - p).With(y: 0).normalized);
+        var at = (p + side * 0.7f).With(y: floorY);
+        yield return w.GoTo(at + (w.transform.position - at).With(y: 0).normalized * 0.5f);
+        w.walker.FaceNow(at);
+        yield return w.Handle(0.8f);
+        var sign = Prop.WetFloorSign(at);
+        KeepWetSign(key, sign);
+        Ev("task_done", m.table, dayCmdId, new J().S("action", "place_wet_sign").S("spill_id", m.spill_id).S("staff_id", w.staffId));
+    }
+
+    void RemoveWetSign(ServerMsg m, CafeTable t)
+    {
+        var key = !string.IsNullOrEmpty(m.spill_id) ? m.spill_id : t ? t.id : null;
+        if (key == null || !wetSigns.TryGetValue(key, out var sign) || !sign) return;
+        var w = PickStaff(m, StaffRole.Cleaner, StaffRole.Waiter);
+        if (w) w.Enqueue(RemoveSignTask(w, key, sign, m)); else Destroy(sign);
+    }
+    IEnumerator RemoveSignTask(StaffAgent w, string key, GameObject sign, ServerMsg m)
+    {
+        if (!sign) yield break;
+        yield return w.GoTo(sign.transform.position + (w.transform.position - sign.transform.position).With(y: 0).normalized * 0.5f);
+        if (sign) { w.walker.FaceNow(sign.transform.position); yield return w.Handle(0.8f); w.Carry(sign, false); }
+        wetSigns.Remove(key);
+        Ev("task_done", m.table, dayCmdId, new J().S("action", "remove_wet_sign").S("spill_id", m.spill_id).S("staff_id", w.staffId));
+        yield return w.GoTo(w.home);
+        w.DropCarry();
+        if (sign) Destroy(sign);
+    }
+
+    // {"type":"spawn_spill","spill_id","table","spot":"table|floor","size","liquid"} من زر الحكم
+    void SpawnSpill(ServerMsg m)
+    {
+        var t = string.IsNullOrEmpty(m.table) ? null : Table(m.table);
+        if (m.spot == "table" && t)
+        {
+            if (!t.spill) MakeSpill(t, m.command_id ?? dayCmdId);
+            return;
+        }
+        Vector3? near = t ? (t.transform.position + (t.ServicePos - t.transform.position).With(y: 0).normalized * (t.seatRadius + 0.6f)).With(y: floorY) : (Vector3?)null;
+        if (!string.IsNullOrEmpty(m.spill_id) && floorSpills.ContainsKey(m.spill_id)) return;
+        MakeFloorSpill(null, m.command_id ?? dayCmdId, string.IsNullOrEmpty(m.spill_id) ? null : m.spill_id, near);
+    }
+
+    // الزباين طلعوا والفاتورة مفتوحة: الكاشير بيراجع على الكاشير
+    IEnumerator CheckBillTask(StaffAgent w, CafeTable t, ServerMsg m)
+    {
+        Ev("task_started", t ? t.id : null, dayCmdId, new J().S("action", "check_bill").S("staff_id", w.staffId).S("task_id", m.task_id));
+        if (t) { yield return w.GoTo(t.ServicePos); w.walker.FaceNow(t.transform.position); yield return w.Handle(1.5f); }   // بيتأكد إنهم طلعوا
+        yield return w.GoTo(w.home);
+        yield return w.Handle(3f);                                              // عالكاشير
+        Ev("task_done", t ? t.id : null, dayCmdId, new J().S("action", "check_bill").S("staff_id", w.staffId).S("task_id", m.task_id).S("camera", "counter_cam"));
+    }
     // انسكابات عشوائية باليوم: تقريباً وحدة كل ساعتين-ثلاث (أكثر بالذروة لما الصالة مليانة)
     IEnumerator RandomSpillLoop()
     {
@@ -464,6 +551,85 @@ public partial class CafeSim
     IEnumerator WalkToDoor(List<CustomerAgent> group)
     {
         if (CityLife.I && CityLife.I.Ready) yield return WalkGroup(group, new[] { B(7f, -4.75f), B(7f, -1.6f), (Door - InDir * 0.6f).With(y: floorY) });
+    }
+
+    // ================================================================ زبون على كرسي متحرك: كاميرا الرصيف بتكشفه قبل الباب ← تنبيه لساعة موظف ← بيستقبله عالباب وبيوصّله لطاولته
+    //   Unity → {"event":"accessibility_detected","assist_id":"ACC2","need":"wheelchair","persona":"wheelchair","guests":1,"camera":"outdoor_cam","location_ar":"عالرصيف، جاي عالمدخل","eta_s":8}
+    //   الوكيل → {"type":"agent_action","action":"assist_entry","assist_id":"ACC2","staff_id":"H1"}  (+ watch_notify للساعة)
+    //   Unity → task_started {action:assist_entry, assist_id, staff_id} ← host_at_door ← guest_assisted {assist_id, table, staff_id}
+    public class Assist { public string id, cmd; public List<CustomerAgent> group; public StaffAgent host; public bool hostAtDoor, released, finished; public CafeTable table; }
+    readonly Dictionary<string, Assist> assists = new Dictionary<string, Assist>();
+    int assistSeq;
+
+    Assist DetectWheelchair(List<CustomerAgent> group, string cmd, string journeyId = null)
+    {
+        if (group == null || !group.Any(g => g && g.wheelchair)) return null;
+        var a = new Assist { id = "ACC" + (++assistSeq), cmd = cmd ?? dayCmdId, group = group, table = group.Select(g => g ? g.table : null).FirstOrDefault(t => t) };
+        assists[a.id] = a;
+        var j = new J().S("assist_id", a.id).S("need", "wheelchair").S("persona", "wheelchair").N("guests", group.Count(g => g))
+            .S("camera", "outdoor_cam").S("location_ar", "عالرصيف، جاي عالمدخل").N("eta_s", 8).N("conf", 0.93f);
+        if (a.table) j.S("table", a.table.id);
+        if (!string.IsNullOrEmpty(journeyId)) j.S("journey_id", journeyId);
+        Ev("accessibility_detected", a.table ? a.table.id : null, a.cmd, j);
+        StartCoroutine(AssistFallback(a));
+        return a;
+    }
+
+    // الوكيل ما رد خلال 5 ثواني (أو مش متصل): أقرب ويتر/كاشير بيروح
+    IEnumerator AssistFallback(Assist a)
+    {
+        yield return new WaitForSecondsRealtime(net && net.Connected ? 5f : 0.5f);
+        if (a.host == null && !a.finished) StartAssist(a, null);
+    }
+
+    void StartAssist(Assist a, ServerMsg m)
+    {
+        if (a == null || a.host != null || a.finished) return;
+        var h = m != null ? PickStaff(m, StaffRole.Waiter, StaffRole.Cashier, StaffRole.Manager) : Staff(StaffRole.Waiter, StaffRole.Cashier, StaffRole.Manager);
+        if (!h) return;
+        a.host = h;
+        h.EnqueueUrgent(AssistEntryTask(h, a));          // EnqueueUrgent = الساعة بترن (برتقالي + اهتزاز)
+    }
+
+    IEnumerator AssistEntryTask(StaffAgent h, Assist a)
+    {
+        Ev("task_started", a.table ? a.table.id : null, a.cmd, new J().S("action", "assist_entry").S("assist_id", a.id).S("staff_id", h.staffId));
+        var side = Vector3.Cross(Vector3.up, InDir).normalized;
+        var spot = (Door - InDir * 0.9f + side * 0.8f).With(y: floorY);      // برّا الباب على جنب (الباب فاضي للكرسي)
+        yield return h.GoTo((Door + InDir * 0.6f).With(y: floorY));
+        yield return h.walker.Follow(new[] { spot });
+        var g0 = a.group.FirstOrDefault(g => g && g.wheelchair);
+        if (g0) h.walker.FaceNow(g0.transform.position);
+        a.hostAtDoor = true;
+        Ev("host_at_door", null, a.cmd, new J().S("assist_id", a.id).S("staff_id", h.staffId).S("camera", "door_cam"));
+        float until = Time.time + 60f;
+        while (!a.released && Time.time < until) { if (g0) h.walker.FaceNow(g0.transform.position); yield return null; }
+        yield return new WaitForSeconds(0.6f);
+        CafeTable t = null;
+        until = Time.time + 30f;                          // "جرّب بنفسك": الطاولة بتنعرف لما اللاعب يختار
+        while (!(t = a.table ? a.table : a.group.Select(g => g ? g.table : null).FirstOrDefault(x => x)) && !a.finished && Time.time < until) yield return null;
+        if (t)
+        {   // بيمشي قدّامه للطاولة وبيشيل الكرسي الزايد من الطريق
+            yield return h.walker.Follow(new[] { (Door + InDir * 0.8f).With(y: floorY) });
+            yield return h.GoTo(t.ServicePos);
+            h.walker.FaceNow(t.transform.position);
+            yield return h.Handle(1.5f);
+            until = Time.time + 40f;
+            while (!a.finished && Time.time < until) yield return null;
+            Ev("guest_assisted", t.id, a.cmd, new J().S("assist_id", a.id).S("staff_id", h.staffId).S("camera", "table_cam"));
+        }
+        assists.Remove(a.id);
+    }
+
+    IEnumerator MarkAssistDone(Assist a) { if (a != null) a.finished = true; yield break; }
+
+    // الزبون بيستنى عند الباب لحد ما الموظف يوصل (أقصى 25 ثانية) وبعدين بيفوت
+    IEnumerator WaitForHost(Assist a)
+    {
+        if (a == null) yield break;
+        float until = Time.time + 25f;
+        while (!a.hostAtDoor && Time.time < until) yield return null;
+        a.released = true;
     }
 
     // الباب: مجموعة وحدة بتفوت بنفس الوقت، والباقي بيستنوا دورهم بطابور برّا

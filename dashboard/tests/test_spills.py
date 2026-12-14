@@ -110,3 +110,23 @@ def test_trial_guest_keeps_the_table_session():
         assert r.status_code == 200, r.text
         c.post(f"/api/journey/{j['id']}/step", json={"step": "leave"})
         c.post("/api/judges/day", json={"action": "stop"})
+
+
+def test_wheelchair_seen_outside_gets_a_host_and_telegram_is_gone():
+    import asyncio as _a
+    from fastapi.testclient import TestClient
+    from backend.app import app, shift
+    from backend import shift_agent
+    import inspect
+    assert "telegram" not in inspect.getsource(shift_agent).lower()
+    day = judges_router.day
+    with TestClient(app) as c:
+        c.post("/api/judges/day", json={"action": "start", "speed": 1})
+        r = c.post("/api/sim/event", json={"event": "accessibility_detected", "payload": {
+            "assist_id": "ACC2", "need": "wheelchair", "guests": 1, "camera": "outdoor_cam", "eta_s": 8}})
+        assert r.status_code == 200
+        st = c.get("/api/judges/state").json()
+        assert any("استقبال" in (x.get("title_ar") or "") for x in st["reactions"])
+        out = shift._message_send({"to": "manager", "text_ar": "تجربة"})
+        assert out["delivered"] == ["dashboard"] and shift.inbox_mgr[0]["text_ar"] == "تجربة"
+        c.post("/api/judges/day", json={"action": "stop"})

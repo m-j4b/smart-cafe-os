@@ -30,10 +30,10 @@ ACTION_AR = {
     "put_away_delivery": ("📦", "رتّب التوريد بالمخزن"), "clean_machine": ("🧼", "نظّف الماكينة"), "tidy_storage": ("📦", "رتّب المخزن"),
     "stock_count": ("📋", "جرد سريع"),
     "place_wet_sign": ("🟨", "حط لافتة أرض مبلولة"), "remove_wet_sign": ("🟩", "شيل لافتة الأرض المبلولة"),
-    "remake_free": ("☕", "مشروب بديل ببلاش"), "check_bill": ("🧾", "تأكد من دفع الفاتورة"),
+    "remake_free": ("☕", "مشروب بديل ببلاش"), "assist_entry": ("♿", "استقبل الزبون عالباب"), "check_bill": ("🧾", "تأكد من دفع الفاتورة"),
 }
 SKIP = {"led_set", "table_lamp", "end_talk", "night_mode", "day_mode", "set_peak", "set_normal"}
-URGENT = {"clean_spill", "place_wet_sign", "answer_call", "deliver_order", "relocate_guest", "last_call", "watch_alert"}
+URGENT = {"clean_spill", "place_wet_sign", "assist_entry", "answer_call", "deliver_order", "relocate_guest", "last_call", "watch_alert"}
 STATION_STAFF = {"bar": "K1", "kitchen": "K2"}
 
 

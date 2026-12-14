@@ -31,7 +31,7 @@ using System.Text;
     public string area;                                // mop_floor: hall / counter / kitchen / entrance
     public string duty, item_code; public float stay_min; public bool remake;
     public string to_table; public float seconds; public int qty;
-    public float rate; public bool urgent; public string watch_id, text, station, spill_id;          // relocate_guest {table, to_table, staff_id} / talk_to_guest {table, staff_id, seconds}   // take_order / remake_order / stop_duty (journey_contract.md)
+    public float rate; public bool urgent; public string watch_id, text, station, spill_id, assist_id, spot, liquid;          // relocate_guest {table, to_table, staff_id} / talk_to_guest {table, staff_id, seconds}   // take_order / remake_order / stop_duty (journey_contract.md)
     public string camera, alias; public int index;   // switch_camera من الداشبورد
     public string group_id, pager, res_id; public float minutes;   // انتظار الطاولة + الحجوزات + البريكات
     public float speed;

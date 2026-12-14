@@ -108,7 +108,9 @@ window.AgentConsole = (() => {
         <div class="ac-box"><h4>👁️ شو بيراقب هلأ</h4><div class="sub">الأخضر تمام، الأصفر بده انتباه، الأحمر الوكيل شغّال عليه</div><div class="ac-sens"></div>
           <h4 style="margin-top:4px">📡 تقييمه للمخاطر وشو ناوي يعمل</h4><div class="ac-risks"></div></div>
         <div style="display:grid;gap:14px;align-content:start">
-          <div class="ac-box"><h4>✋ بانتظار موافقتك <span class="ac-pill ac-apn">0</span></h4><div class="ac-aps"></div>
+          <div class="ac-box"><h4>✋ بانتظار موافقتك <span class="ac-pill ac-apn">0</span>
+            <button class="ac-bell" style="float:left">🔔 فعّل التنبيه بالصوت والإشعار</button></h4><div class="ac-aps"></div>
+            <details class="ac-more"><summary>📥 رسائل الوكيل للمدير <span class="ac-pill ac-mgn">0</span></summary><div class="ac-mgr" style="display:grid;gap:5px;margin-top:6px"></div></details>
             <div class="ac-rule"><div>✅ <b>بيعملها لحاله:</b><br>توزيع المهام، تنبيهات الساعات، لمبات الطاولات، ترتيب البار، الوقت المتوقع والبيجر، مي الطاولة، الإغلاق، تعويض صغير، التقارير</div>
               <div>✋ <b>ما بيعملها إلا بموافقتك:</b><br>طلبيات الشراء، الخصم الكبير، التعويض الكبير، الحجوزات الكبيرة، شراء طارئ من برّا</div></div></div>
           <div class="ac-box"><h4>🎛️ شو بيتحكم فيه</h4><div class="ac-ctl"></div></div>
@@ -131,6 +133,34 @@ window.AgentConsole = (() => {
     let typed = false, lastTop = null;
     $(".ac-goal").addEventListener("input", () => (typed = true));
 
+    // ---- manager alerts (replace Telegram): beep + browser notification when something needs the manager ----
+    let bell = localStorage.getItem("ac-bell") === "1", seenAps = null, seenMgr = null, actx = null;
+    const bellBtn = () => { $(".ac-bell").textContent = bell ? "🔔 التنبيه شغّال" : "🔕 فعّل التنبيه بالصوت والإشعار"; };
+    bellBtn();
+    $(".ac-bell").onclick = async () => {
+      bell = !bell; localStorage.setItem("ac-bell", bell ? "1" : "0");
+      if (bell && "Notification" in window && Notification.permission === "default") { try { await Notification.requestPermission(); } catch { /* */ } }
+      if (bell) beep(); bellBtn();
+    };
+    function beep() {
+      try {
+        actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+        [0, 0.22].forEach((t) => { const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = 880; o.connect(g); g.connect(actx.destination);
+          g.gain.setValueAtTime(0.15, actx.currentTime + t); g.gain.exponentialRampToValueAtTime(0.001, actx.currentTime + t + 0.18); o.start(actx.currentTime + t); o.stop(actx.currentTime + t + 0.2); });
+      } catch { /* no audio */ }
+    }
+    function alertManager(title, body) {
+      if (!bell) return;
+      beep();
+      try { if ("Notification" in window && Notification.permission === "granted") new Notification(title, { body, tag: "cafe-mgr" }); } catch { /* */ }
+    }
+    function watchNew(aps, mgr) {
+      const ids = new Set(aps.map((a) => a.id)), mids = new Set(mgr.map((m) => m.id));
+      if (seenAps) { const n = aps.find((a) => !seenAps.has(a.id)); if (n) alertManager("✋ قرار بانتظار موافقتك", n.what || ""); }
+      if (seenMgr) { const n = mgr.find((m) => !seenMgr.has(m.id)); if (n) alertManager("🧠 رسالة من الوكيل", n.text_ar || ""); }
+      seenAps = ids; seenMgr = mids;
+    }
+
     function renderView(v) {
       $(".ac-loop").innerHTML = (v.loop || []).map((l) => `<div class="ac-lp ${l.key === v.phase ? "on" : ""}"><span class="n">${esc(l.n)}</span>
         <b>${l.icon} ${esc(l.name)}</b><small>${esc(l.text)}</small></div>`).join("");
@@ -139,6 +169,7 @@ window.AgentConsole = (() => {
         <span class="who ${c.who === "لحاله" ? "" : "ask"}">${esc(c.who)}</span><small>${esc(c.text)}</small></div>`).join("");
       const aps = v.approvals || [];
       $(".ac-apn").textContent = aps.length;
+      watchNew(aps, lastMgr);
       if (!el.querySelector(".ac-aps input:focus")) {
         $(".ac-aps").innerHTML = aps.map((a) => `<div class="ac-ap" data-id="${esc(a.id)}" data-body="${esc(a.body)}" data-url="${esc(a.url)}"><b>${esc(a.what)}</b>
           ${a.why ? `<span class="ac-muted">ليش: ${esc(a.why)}</span>` : ""}${(a.details || []).length ? `<span class="ac-muted">${a.details.map(esc).join(" · ")}</span>` : ""}
@@ -155,8 +186,12 @@ window.AgentConsole = (() => {
       lastTop = key;
     }
 
+    let lastMgr = [];
     function render(s) {
       const m = s.metrics || {};
+      lastMgr = s.manager_inbox || [];
+      $(".ac-mgn").textContent = lastMgr.length;
+      $(".ac-mgr").innerHTML = lastMgr.map((x) => `<div class="ac-muted"><b>${esc(x.clock || "")}</b> ${esc(x.text_ar)}</div>`).join("") || `<span class="ac-muted">ما في رسائل</span>`;
       if (!typed) $(".ac-goal").value = s.goal || "";
       $(".ac-risks").innerHTML = (s.risks || []).map((r) => `<div class="ac-risk ${r.level}"><b>${esc(r.area)}</b><span>${esc(r.text)}</span>
         <small>${r.level === "ok" ? "✓ " : "⚡ الوكيل: "}${esc(r.action)}</small></div>`).join("") || `<span class="ac-muted">بيبلش يقيس أول ما يفتح الكافيه</span>`;

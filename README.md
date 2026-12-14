@@ -68,7 +68,7 @@ uvicorn backend.app:app --host 127.0.0.1 --port 8000
 
 - لتشغيل كشف YOLO على بث الكاميرات / to run YOLO on the camera stream: `pip install ultralytics opencv-python-headless` (the models in `yolo/` are found automatically). Without it the video still shows, just without boxes.
 - للهاتف على نفس الشبكة / phone on the same Wi-Fi: `dashboard\run_phone.bat`.
-- لا حاجة لأي مفتاح API / no API key is needed. Optional keys (chatbot, Telegram) go in `dashboard/.env` (copy `.env.example`); `.env` is git-ignored.
+- لا حاجة لأي مفتاح API / no API key is needed. Optional keys (Gemini/Grok for the guest chatbot, SMTP email for manager alerts) go in `dashboard/.env` (copy `.env.example`); `.env` is git-ignored. Manager alerts and approvals always show on the dashboard (sound + browser notification); no Telegram.
 
 ### Unity (اختياري للعرض الكامل / optional, for the full 3D demo)
 1. Unity Hub → **Add** → `unity/Cafe_Unity_Sim` → open with Unity `6000.7.0f1`.
@@ -108,7 +108,7 @@ Automated tests (each script exits with code 0 when all checks pass):
 ```powershell
 cd dashboard
 $env:PYTHONPATH = (Get-Location).Path
-uv run --no-project --with-requirements requirements.txt --with httpx --with pytest --with pillow python -m pytest -q tests/test_order_flow.py tests/test_shift_agent.py tests/test_unity_link.py
+uv run --no-project --with-requirements requirements.txt --with httpx --with pytest --with pillow --with numpy --with opencv-python-headless python -m pytest -q tests/test_order_flow.py tests/test_shift_agent.py tests/test_unity_link.py
 uv run --no-project --with-requirements requirements.txt --with httpx python tests/test_guest.py
 ```
 Expected: all pass (order flow 4, shift agent 3, Unity link 3; guest script ends with `0 failed`).
