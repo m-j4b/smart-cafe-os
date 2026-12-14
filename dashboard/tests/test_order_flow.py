@@ -78,6 +78,10 @@ def test_water_batching_eta_and_watches():
             r = c.post("/api/qr/orders", headers=h, json={"items": [{"item_code": "cappuccino_m_hot", "qty": 1, "mods": []}]})
             assert r.status_code == 200, r.text
             oids.append(r.json()["order"]["order_id"])
+        # the guest's own order shows in the events log like every other order
+        assert _wait(lambda: all(any(x.get("event") == "order_placed" and (x.get("order_id") == o or
+                                     (x.get("extra") or {}).get("order_id") == o) for x in judges_router.hub.reactions)
+                                 for o in oids)), list(judges_router.hub.reactions)[-3:]
         assert _wait(lambda: day.stats["batched"] >= 1)
         assert _wait(lambda: day.eta_for(oids[1]) is not None)
         k1 = c.get("/api/watch/K1").json()["cards"]

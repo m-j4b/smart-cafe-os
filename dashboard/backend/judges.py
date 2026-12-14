@@ -13,6 +13,7 @@ Message formats: unity_contract.md. No auth token, on purpose (live demo).
 import asyncio
 import itertools
 import os
+import time
 import json
 import threading
 from collections import deque
@@ -68,6 +69,7 @@ class Hub:
         self.reservations: dict[str, str] = {}   # command id -> table the agent reserved (wheelchair at the door)
         self._ids = itertools.count(1)
         self.taps = []                           # see every message to the 3D café (staff watches)
+        self.seen: dict = {}                     # Unity socket -> last time it sent anything
 
     def next_id(self):
         return f"cmd-{datetime.now():%H%M%S}-{next(self._ids)}"
@@ -517,6 +519,10 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
     async def day_action(action, speed=None, use_agent=False, origin="dashboard", clock=None, fresh=True):
         """One control for the day, used by the dashboard button AND by Unity's own Play / Start Day.
         With Unity connected, the 3D scene is the café: Unity gets the command and plays the guests."""
+        if action == "start" and origin == "unity" and day.running and clock is None:
+            # Unity pressed Play / reconnected while today is already running: join today at the same clock,
+            # never throw away the day's guests, orders and sales
+            clock, fresh, speed, use_agent = day.clock, False, day.speed, day.use_agent
         if action == "start":
             mode = "unity" if hub.unity else "demo"
             speed = speed if speed in SPEEDS else 2
@@ -555,6 +561,7 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
 
     router.day_action = day_action
     router.react = react
+    router.order_reaction = order_reaction
 
     # ---------------- autopilot: the café runs day after day on its own ----------------
     router.autopilot = os.getenv("CAFE_AUTOPILOT", "0") == "1"
@@ -775,6 +782,24 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
     @router.websocket("/ws/unity")
     async def ws_unity(ws: WebSocket):
         await ws.accept()
+        # ONE 3D café drives the server's day (Mohammad's PC or the first judge who opened /sim).
+        # A second one is told it's busy and to watch the cameras on the dashboard; a silent (dead) one is replaced.
+        stale = float(os.getenv("CAFE_UNITY_STALE_S", "30"))
+        for old in list(hub.unity):
+            if time.time() - hub.seen.get(old, 0) > stale:
+                hub.unity.discard(old)
+                try:
+                    await old.close(code=4000)
+                except Exception:
+                    pass
+        if hub.unity:
+            await ws.send_text(json.dumps({"type": "busy", "role": "viewer",
+                                           "text_ar": "المحاكاة شغالة عند حدا ثاني هلأ. تقدر تتفرج عليها مباشرة من لوحة التحكم (تبويب الكاميرات).",
+                                           "text_en": "The 3D cafe is already running for someone else. Watch it live on the dashboard (Cameras tab).",
+                                           "watch_url": "/#cams"}, ensure_ascii=False))
+            await ws.close(code=4001)
+            return
+        hub.seen[ws] = time.time()
         hub.unity.add(ws)
         await ws.send_text(json.dumps({**hub.status(), "type": "welcome",
                                        "scenarios": list(scenarios), "tables": table_ids(),
@@ -787,6 +812,7 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
         try:
             while True:
                 raw = await ws.receive_text()
+                hub.seen[ws] = time.time()
                 try:
                     msg = json.loads(raw)
                 except ValueError:
@@ -834,6 +860,7 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
             pass
         finally:
             hub.unity.discard(ws)
+            hub.seen.pop(ws, None)
             safe_log("UNITY_DISCONNECTED", clients=len(hub.unity))
             await hub.to_dash(hub.status())
             if not hub.unity and day.running and day.mode == "unity":     # keep the day going without Unity

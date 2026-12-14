@@ -157,14 +157,21 @@ class DayEngine:
     # ---------------- controls ----------------
     async def start(self, cmd_id, mode, speed, use_agent, clock=None, fresh=True):
         """clock: continue from this sim minute (Unity joined a running day); fresh=False keeps the tables."""
+        carry = None
+        if not fresh and self.started_real:            # Unity joined / reconnected mid-day: it's the SAME day, keep its record
+            carry = {"started_real": self.started_real, "stats": self.stats, "order_count": self.order_count,
+                     "orders": self.orders, "incidents": self.incidents}
         await self.stop(quiet=True)
         self.reset()
+        if carry:
+            self.stats, self.order_count = carry["stats"], carry["order_count"]
+            self.orders, self.incidents = carry["orders"], carry["incidents"]
         if clock is not None:
             self.clock = float(max(OPEN_MIN, min(CLOSE_MIN - 1, clock)))
         self.loop = asyncio.get_running_loop()
         self.cmd_id, self.mode, self.use_agent = cmd_id, mode, use_agent
         self.speed = speed if speed in SPEEDS else 2
-        self.started_real = datetime.now().isoformat(timespec="seconds")
+        self.started_real = carry["started_real"] if carry else datetime.now().isoformat(timespec="seconds")
         if fresh:
             self.host.reset()
             self.calendar.open_day()           # a new day after a closed one = next date

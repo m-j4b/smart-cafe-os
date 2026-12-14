@@ -73,6 +73,9 @@ class Ledger:
                 frac = min(1.0, max(0.05, (day.clock - OPEN_MIN) / (CLOSE_MIN - OPEN_MIN)))
             except Exception:
                 frac = 1.0
+        idle = not orders and not water_o and not s.get("guests") and not s.get("groups")
+        if idle:                                      # nothing happened (yet): no fixed costs, no fake loss
+            frac = 0.0
         wages = c["wage_per_staff_day"] * c["staff_count"] * frac
         fixed = (c["rent_per_day"] + c["utilities_per_day"]) * frac
         fees = revenue * c["card_fee_pct"] / 100
@@ -111,6 +114,9 @@ class Ledger:
                                "breaks": st.get("breaks", 0), "watch_cards": w.get("today", 0),
                                "avg_ack_min": w.get("avg_ack_min"),
                                "source": "الكاميرا (يولو) + ساعة الموظف" if cam else "سجل النظام + ساعة الموظف"})
+        if idle:
+            row["source"] = "بدون نشاط"
+            return row                                # not booked: an empty day never shows as a loss
         with self.lock:
             self.days = [d for d in self.days if d["date"] != today] + [row]
             self.days.sort(key=lambda d: d["date"])

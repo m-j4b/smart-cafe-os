@@ -1,5 +1,6 @@
 # Render.com blueprint: New > Blueprint > pick this repo. Free plan: sleeps after 15 min idle (first visit ~1 min).
-# The hosted copy runs the dashboard + judges panel in Demo Mode (no Unity, no YOLO, no API keys needed).
+# The hosted copy runs the dashboard + agent. YOLO runs the light ONNX models (data/models/*.onnx, no torch)
+# at 1 frame a second, so it fits the free plan's 512 MB. Unity can stream to it from any PC.
 services:
   - type: web
     name: smart-cafe-os
@@ -13,7 +14,13 @@ services:
       - key: PYTHON_VERSION
         value: 3.12.8
       - key: CAFE_YOLO
-        value: "0"
+        value: "1"
+      - key: CAFE_YOLO_BACKEND
+        value: onnx
+      - key: CAFE_YOLO_MAX_FPS
+        value: "1"
+      - key: CAFE_YOLO_THREADS
+        value: "1"
       - key: CAFE_AUTOPILOT
         value: "1"
       - key: TABLE_TAG_SECRET

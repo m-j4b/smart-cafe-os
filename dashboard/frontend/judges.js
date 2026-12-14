@@ -73,7 +73,7 @@ function addFeed(html, cls) {
 
 function reactionHtml(r) {
   const src = { unity: '<span class="tag unity">Unity</span>', agent: `<span class="tag agent">الوكيل${r.clock ? " · " + esc(r.clock) : ""}</span>`,
-                day: '<span class="tag day">اليوم</span>' }[r.source] || '<span class="tag demo">Demo</span>';
+                day: '<span class="tag day">اليوم</span>', guest: '<span class="tag unity">📱 زبون</span>' }[r.source] || '<span class="tag demo">Demo</span>';
   return `<header><b>${esc(r.title_ar)}${src}</b><time>${esc(hhmmss(r.ts))}</time></header>
     <ul>${(r.lines || []).map((l) => `<li dir="auto">${esc(l)}</li>`).join("")}</ul>`;
 }

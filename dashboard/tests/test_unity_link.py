@@ -158,3 +158,44 @@ def test_one_day_control_for_unity_and_dashboard():
         assert m["day"]["open"].startswith("09:3") and m["origin"] == "unity_joined"
         assert day.mode == "unity"
         client.post("/api/judges/day", json={"action": "stop"})
+
+
+def test_unity_reconnect_keeps_the_days_sales():
+    """Root cause of "0 sales after a full day on Render": every Unity (re)connect restarted the day and wiped
+    its stats and its start time, so the books at closing saw no orders. Now Unity joins the SAME day."""
+    from backend.app import _close_books
+    client = TestClient(app)
+    day = judges_router.day
+    assert client.post("/api/judges/day", json={"action": "start", "speed": 2}).json()["ok"]
+    date0, start0 = day.today, day.started_real
+    code = next(m["item_code"] for m in data.get_menu() if m.get("available", True))
+    data.create_order("T3", [{"item_code": code, "qty": 1}])
+    day.stats["guests"] += 3
+    day.stats["groups"] += 1
+    for _ in range(2):                                     # Unity connects, drops, connects again
+        with client.websocket_connect("/ws/unity") as unity:
+            json.loads(unity.receive_text())
+            unity.send_text(json.dumps({"type": "day_request", "action": "start", "speed": 2}))   # autoStartDayOnPlay
+            m = json.loads(unity.receive_text())
+            while m.get("type") != "day_request_result":
+                m = json.loads(unity.receive_text())
+    assert day.today == date0 and day.started_real == start0 and day.stats["guests"] >= 3
+    row = _close_books(partial=True)
+    assert row["orders"] >= 1 and row["guests"] >= 3 and row["date"] == date0.isoformat(), row
+    client.post("/api/judges/day", json={"action": "stop"})
+
+
+def test_second_unity_only_watches():
+    """Several judges opening /sim: the first 3D café drives the day, the next one is told it's busy."""
+    client = TestClient(app)
+    with client.websocket_connect("/ws/unity") as first:
+        assert json.loads(first.receive_text())["type"] == "welcome"
+        first.send_text(json.dumps({"type": "ping"}))
+        with client.websocket_connect("/ws/unity") as second:
+            m = json.loads(second.receive_text())
+            assert m["type"] == "busy" and m["watch_url"]
+        first.send_text(json.dumps({"type": "ping"}))
+        while json.loads(first.receive_text()).get("type") != "pong":
+            pass
+    assert client.get("/sim", follow_redirects=False).status_code in (200, 307)
+    judges_router.day.status_ == "running" and client.post("/api/judges/day", json={"action": "stop"})

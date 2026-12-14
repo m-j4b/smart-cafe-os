@@ -12,7 +12,7 @@ import secrets
 from pathlib import Path
 
 from fastapi import Body, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -393,6 +393,21 @@ def _empty_table_hold(table_id):
              "message": f"Cameras see no guest at {table_id}: check someone is there (possible fake order)"}]
 
 
+def _announce_order(res, table_id):
+    """A guest's own order (phone after the NFC tap, or the "try it yourself" trial) goes into the events log
+    like every other order: "طلب جديد على T3" with its items, total and where it went."""
+    loop = _loop_ref.get("loop")
+    if not (loop and loop.is_running() and not loop.is_closed()):
+        return
+    o = res["order"]
+    names = " + ".join(f"{i.get('qty', 1)}× {i.get('name_ar') or i.get('name_en') or i.get('item_code')}"
+                       for i in o.get("items", []))
+    sub = {"order": o, "status": res.get("status"), "triggers": res.get("triggers") or o.get("triggers") or [],
+           "approval_id": res.get("approval_id")}
+    asyncio.run_coroutine_threadsafe(
+        judges_router.order_reaction(sub, table_id, None, "guest", [f"🛒 {names}"] if names else [], via="qr"), loop)
+
+
 @app.post("/api/qr/orders")
 def qr_order(body: QrOrder, request: Request):
     """A guest orders after tapping the table tag. Same rules as every order; returns a tracking token."""
@@ -407,6 +422,8 @@ def qr_order(body: QrOrder, request: Request):
     order_id = res["order"]["order_id"]
     s["order_ids"].append(order_id)
     loyalty.track(order_id, s["card"])
+    _announce_order(res, table_id)
+
     return {"order": res["order"], "token": res["token"], "status": res["status"]}
 
 @app.get("/api/qr/orders/{order_id}")
@@ -543,6 +560,26 @@ from .cafe_info import CafeInfo  # noqa: E402
 from .ledger import Ledger  # noqa: E402
 cafe_info = CafeInfo(judges_router.day.footfall)       # the café's facts for guests (data/cafe_info.xlsx)
 ledger = Ledger(cafe_info.costs)                       # the agent's books: daily/weekly/monthly, money, staff
+
+
+def _seed_books(weeks=4):
+    """A fresh install (or Render's wiped disk) starts with empty books: fill a few past weeks from the fast
+    simulation, clearly marked "محاكاة سريعة", so weekly/monthly reports have something to compare against."""
+    if os.getenv("CAFE_LEDGER_SEED", "1") != "1" or any(d["source"] != "بدون نشاط" for d in ledger.days):
+        return 0
+    d = judges_router.day
+    ff = d.footfall
+    today = getattr(d, "today", None) or d.calendar.date
+    past = {r["date"] for r in ff.rows if r["date"] < today.isoformat()}
+    if len(past) < 7 * weeks - 3:
+        ff.simulate_history(today, 7 * weeks)
+    return ledger.fill_from_footfall(ff.rows)
+
+
+try:
+    _seed_books()
+except Exception as _e:                               # never block startup on the books
+    print("books seed skipped:", _e)
 
 
 def _close_books(partial=False):
@@ -683,6 +720,21 @@ def judges_classic():
 
 
 app.mount("/static", StaticFiles(directory=FRONTEND), name="static")
+
+SIM_DIR = FRONTEND / "sim"          # the Unity WebGL build (index.html, Build/, TemplateData/)
+
+
+@app.get("/sim")
+def sim_root():
+    if (SIM_DIR / "index.html").exists():
+        return RedirectResponse("/sim/")
+    return HTMLResponse("<html dir='rtl'><body style='font-family:sans-serif;background:#111;color:#eee;padding:40px'>"
+                        "<h2>🎮 المحاكاة ثلاثية الأبعاد</h2><p>نسخة المتصفح لسا ما انرفعت على هذا الخادم.</p>"
+                        "<p><a style='color:#8cf' href='/'>رجوع للوحة التحكم</a></p></body></html>")
+
+
+if (SIM_DIR / "index.html").exists():
+    app.mount("/sim", StaticFiles(directory=SIM_DIR, html=True), name="sim")
 
 
 @app.get("/")

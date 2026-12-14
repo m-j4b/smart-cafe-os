@@ -684,7 +684,7 @@ Live.on((m) => {
   }
   else if (m.type === "scenario_started") toast(`${m.icon || "🎬"} Scenario: ${m.title_ar}${m.command.table ? " · " + m.command.table : ""} (${m.mode})`);
   else if (m.type === "reaction") {
-    toast(`${m.source === "unity" ? "Unity" : "Demo"} · ${m.title_ar}`, m.kind === "error");
+    toast(`${m.source === "unity" ? "Unity" : m.source === "guest" ? "📱 زبون" : "Demo"} · ${m.title_ar}`, m.kind === "error");
     flashTable(m.table);
   }
 });

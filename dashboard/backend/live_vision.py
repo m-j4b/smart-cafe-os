@@ -138,6 +138,80 @@ def find_models():
     return found
 
 
+ONNX_DIR = Path(__file__).resolve().parent.parent / "data" / "models"
+
+
+class OnnxYolo:
+    """A YOLO (v8/11) detector exported to ONNX, run with onnxruntime on the CPU: no torch, ~1/10 of the memory.
+    Used on small servers (Render free plan) where ultralytics + torch don't fit."""
+
+    def __init__(self, path, threads=1):
+        import ast
+        import onnxruntime as ort
+        so = ort.SessionOptions()
+        so.intra_op_num_threads = so.inter_op_num_threads = max(1, threads)
+        so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        so.enable_cpu_mem_arena = False                      # small server: give memory back after each frame
+        self.sess = ort.InferenceSession(str(path), so, providers=["CPUExecutionProvider"])
+        inp = self.sess.get_inputs()[0]
+        self.inp = inp.name
+        self.size = int(inp.shape[2]) if isinstance(inp.shape[2], int) else 640
+        meta = self.sess.get_modelmeta().custom_metadata_map
+        try:
+            self.names = {int(k): v for k, v in ast.literal_eval(meta.get("names", "{}")).items()}
+        except Exception:
+            self.names = {}
+
+    def predict(self, img_bgr, conf=0.35, iou=0.5):
+        """-> [(x0, y0, x1, y1, conf, cls)] in the picture's own pixels."""
+        import numpy as np
+        from PIL import Image
+        h, w = img_bgr.shape[:2]
+        r = min(self.size / h, self.size / w)
+        nw, nh = int(round(w * r)), int(round(h * r))
+        px, py = (self.size - nw) // 2, (self.size - nh) // 2
+        rgb = Image.fromarray(np.ascontiguousarray(img_bgr[:, :, ::-1])).resize((nw, nh), Image.BILINEAR)
+        canvas = np.full((self.size, self.size, 3), 114, np.uint8)
+        canvas[py:py + nh, px:px + nw] = np.asarray(rgb)
+        x = canvas.transpose(2, 0, 1)[None].astype(np.float32) / 255.0
+        out = self.sess.run(None, {self.inp: x})[0][0]          # (4 + classes, anchors)
+        scores = out[4:]
+        cls = scores.argmax(0)
+        sc = scores[cls, np.arange(scores.shape[1])]
+        keep = sc >= conf
+        if not keep.any():
+            return []
+        cx, cy, bw, bh = out[0, keep], out[1, keep], out[2, keep], out[3, keep]
+        sc, cls = sc[keep], cls[keep]
+        x0 = (cx - bw / 2 - px) / r; y0 = (cy - bh / 2 - py) / r
+        x1 = (cx + bw / 2 - px) / r; y1 = (cy + bh / 2 - py) / r
+        boxes = np.stack([x0, y0, x1, y1], 1).clip(0, [w, h, w, h])
+        order = sc.argsort()[::-1][:300]
+        picked = []
+        while order.size:                                    # class-aware non-max suppression
+            i = order[0]
+            picked.append(i)
+            rest = order[1:]
+            xx0 = np.maximum(boxes[i, 0], boxes[rest, 0]); yy0 = np.maximum(boxes[i, 1], boxes[rest, 1])
+            xx1 = np.minimum(boxes[i, 2], boxes[rest, 2]); yy1 = np.minimum(boxes[i, 3], boxes[rest, 3])
+            inter = (xx1 - xx0).clip(0) * (yy1 - yy0).clip(0)
+            area = lambda b: (b[:, 2] - b[:, 0]) * (b[:, 3] - b[:, 1])
+            ov = inter / (area(boxes[[i]])[0] + area(boxes[rest]) - inter + 1e-9)
+            order = rest[(ov < iou) | (cls[rest] != cls[i])]
+        return [(*boxes[i].tolist(), float(sc[i]), int(cls[i])) for i in picked]
+
+
+def find_onnx_models():
+    """[(slot, path)] of the ONNX copies: data/models/people.onnx, data/models/tables.onnx."""
+    out = []
+    for slot in MODEL_SLOTS:
+        env = os.getenv(f"CAFE_ONNX_{slot.upper()}")
+        p = Path(env) if env else ONNX_DIR / f"{slot}.onnx"
+        if p.is_file():
+            out.append((slot, p))
+    return out
+
+
 class YoloWorker:
     """Runs every found model on the newest frame and merges the boxes (each box has a `model`)."""
 
@@ -155,6 +229,8 @@ class YoloWorker:
         self.on_result = None          # callback(dict) from the worker thread
         self.fps = 0.0
         self._thread = None
+        self.max_fps = float(os.getenv("CAFE_YOLO_MAX_FPS", "0"))   # 0 = as fast as the CPU goes
+        self._last_run = 0.0
 
     @property
     def model_name(self):
@@ -201,11 +277,28 @@ class YoloWorker:
                 return seq, cam, jpg, True
         return None
 
+    def _load_onnx(self):
+        errs = []
+        for slot, path in find_onnx_models():
+            try:
+                m = OnnxYolo(path, int(os.getenv("CAFE_YOLO_THREADS", "1")))
+                self.models.append((slot, m, m.names, path.name))
+                print(f"[vision] YOLO {slot} (onnx): {path} ({len(m.names)} classes)")
+            except Exception as e:
+                errs.append(f"{slot}: {e}"[:160])
+        self.error = "; ".join(errs) if errs else ("" if self.models else "YOLO off: no data/models/*.onnx")
+        return bool(self.models)
+
     def _load(self):
+        backend = os.getenv("CAFE_YOLO_BACKEND", "auto")     # auto | torch | onnx
+        if backend == "onnx":
+            return self._load_onnx()
         try:
             from ultralytics import YOLO       # optional dependency
         except Exception:
-            self.error = "YOLO off: pip install ultralytics"
+            if backend == "auto" and self._load_onnx():       # small server: the ONNX copies, no torch
+                return True
+            self.error = "YOLO off: pip install ultralytics (or onnxruntime + data/models/*.onnx)"
             return False
         errs = []
         for slot, path in find_models():
@@ -223,6 +316,13 @@ class YoloWorker:
         h, w = img.shape[:2]
         boxes = []
         for slot, m, names, _ in self.models:
+            if isinstance(m, OnnxYolo):
+                for x0, y0, x1, y1, cf, cls in m.predict(img, conf=self.conf):
+                    name = str(names.get(cls, cls))
+                    boxes.append({"cls": cls, "name": name, "ar": CLASS_AR.get(name, name), "model": slot,
+                                  "conf": round(cf, 3),
+                                  "bbox": [round(x0 / w, 4), round(y0 / h, 4), round(x1 / w, 4), round(y1 / h, 4)]})
+                continue
             r = m.predict(img, conf=self.conf, verbose=False, imgsz=self.imgsz)[0]
             for b in r.boxes:
                 x0, y0, x1, y1 = [float(v) for v in b.xyxy[0].tolist()]
@@ -244,12 +344,16 @@ class YoloWorker:
         import io
         n, t0 = 0, time.time()
         while True:
+            gap = 1.0 / self.max_fps if self.max_fps > 0 else 0
+            if gap and time.time() - self._last_run < gap:        # small server: a few frames a second at most
+                time.sleep(gap - (time.time() - self._last_run))
             item = self._next()
             if not item:
                 self._event.wait()
                 self._event.clear()
                 continue
             seq, camera, jpg, live = item
+            self._last_run = time.time()
             try:
                 if cv2 is not None:
                     img = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
@@ -455,18 +559,25 @@ def make_vision_router(unity_fallback=None, data=None, on_table=None, protected=
     async def ws_vision(ws: WebSocket):
         await ws.accept()
         ensure_loop()
-        if hub.unity is not None:          # a newer Unity replaces the old one
+        if hub.unity is not None and time.time() - getattr(hub, "last_rx", 0) < float(os.getenv("CAFE_UNITY_STALE_S", "30")):
+            # another 3D café is streaming (the one that drives the day): this one only watches
+            await ws.send_text(json.dumps({"type": "busy", "role": "viewer", "watch_url": "/#cams"}))
+            await ws.close(code=4001)
+            return
+        if hub.unity is not None:          # a dead/old Unity is replaced by the new one
             try:
                 await hub.unity.close()
             except Exception:
                 pass
         hub.unity = ws
+        hub.last_rx = time.time()
         await hub.broadcast_text(json.dumps(hub.status(), ensure_ascii=False))
         try:
             while True:
                 m = await ws.receive()
                 if m.get("type") == "websocket.disconnect":
                     break
+                hub.last_rx = time.time()
                 if m.get("bytes") is not None:
                     cam, jpg = parse_analysis_frame(m["bytes"])
                     if cam is not None:                 # background frame of any camera -> table logic only
