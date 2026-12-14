@@ -105,6 +105,8 @@ window.CamView = (() => {
       if (!S.bmp) return;
       ctx.drawImage(S.bmp, 0, 0, canvas.width, canvas.height);
       const d = S.det;
+      if (opts.compact || opts.boxes === false) return;   // YOLO boxes live only in the cameras tab, never in the trial / POV
+      if (S.cctv === false || /pov|journey|first.?person|player/i.test(`${S.alias || ""} ${S.camera || ""}`)) return;   // the guest's eyes: never boxes
       if (!$(".cv-boxes").checked || !d || performance.now() - S.detAt > 1500) return;
       const W = canvas.width, H = canvas.height;
       ctx.lineWidth = 2; ctx.font = "bold 13px sans-serif"; ctx.textBaseline = "top";
@@ -161,7 +163,7 @@ window.CamView = (() => {
     function status(st) {
       S.cams = Object.fromEntries((st.cameras || []).map((c) => [c.camera, c.alias]));
       S.unity = !!st.unity_connected;
-      if (st.active && st.active.alias) { S.alias = st.active.alias; S.camera = st.active.camera; sub(); }
+      if (st.active && st.active.alias) { S.alias = st.active.alias; S.camera = st.active.camera; S.cctv = st.active.cctv; sub(); }
       $(".cv-status").textContent = S.unity ? "● Unity متصل" : "○ Unity غير متصل";
       const y = st.yolo || {};
       $(".cv-yolo").textContent = y.error ? `YOLO: ${y.error}` : y.model ? `YOLO: ${y.model} · ${y.fps} fps` : "YOLO: بانتظار أول إطار";
@@ -186,7 +188,7 @@ window.CamView = (() => {
         }
         let m; try { m = JSON.parse(ev.data); } catch { return; }
         if (m.type === "vision_status") status(m);
-        else if (m.type === "camera_changed") { S.alias = m.alias; S.camera = m.camera; S.det = null; sub(); }
+        else if (m.type === "camera_changed") { S.alias = m.alias; S.camera = m.camera; S.cctv = m.cctv; S.det = null; sub(); }
         else if (m.type === "detections") { S.det = m; S.detAt = performance.now(); counts(); draw(); }
         else if (m.type === "vision_summary") summary(m);
       };

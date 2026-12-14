@@ -18,3 +18,9 @@ services:
         value: "1"
       - key: TABLE_TAG_SECRET
         generateValue: true
+      # optional: guest menu assistant writes its replies with Gemini. Render asks for the value on first deploy;
+      # leave it empty and the assistant still answers from the menu by itself. Never put the key in this file.
+      - key: CAFE_CHAT_PROVIDER
+        value: gemini
+      - key: GEMINI_API_KEY
+        sync: false

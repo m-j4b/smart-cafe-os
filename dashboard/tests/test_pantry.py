@@ -18,7 +18,8 @@ def test_recipe_use_plan_emergency_and_upsell(monkeypatch):
     with TestClient(app) as c:
         # upselling: cake -> a hot drink
         sug = c.get("/api/menu/recommend?items=cheesecake_std_cold").json()["suggestions"]
-        assert sug and sug[0]["category_en"] in ("Hot Coffee", "Tea & Hot Drinks")
+        # a hot drink is offered (a fresh-today pastry may come first: the bakery surplus is pushed before it expires)
+        assert sug and any(x["category_en"] in ("Hot Coffee", "Tea & Hot Drinks") for x in sug[:2])
         # milk almost gone: emergency courier for milk, and no milk drink is suggested
         pantry.spoil("milk_full_fat", 92, "test")
         plan = pantry.plan(procurement)

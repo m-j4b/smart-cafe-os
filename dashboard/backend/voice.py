@@ -5,7 +5,7 @@ are understood by OUR OWN intent parser (keywords + numbers, Arabic and English)
 
 Only when the sentence is not a command, it goes to the chatbot (conversation only, it changes nothing):
   CAFE_CHAT_PROVIDER = gemini | grok        (default: whichever key exists, Gemini first)
-  GEMINI_API_KEY  (+ GEMINI_MODEL, default gemini-flash-latest)
+  GEMINI_API_KEY  (+ GEMINI_MODEL, default gemini-3.5-flash-lite)
   XAI_API_KEY     (+ GROK_MODEL,   default grok-4)
 Keys go in the git-ignored dashboard/.env, never in code.
 
@@ -155,7 +155,7 @@ def chat_once(message, history, context):
     hist = [h for h in (history or [])[-8:] if h.get("role") in ("user", "assistant") and h.get("text")]
     try:
         if prov == "gemini":
-            model = os.getenv("GEMINI_MODEL", "gemini-flash-latest")
+            model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
             contents = [{"role": "model" if h["role"] == "assistant" else "user", "parts": [{"text": h["text"][:1500]}]} for h in hist]
             contents.append({"role": "user", "parts": [{"text": message[:1500]}]})
             out = _post_json(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",

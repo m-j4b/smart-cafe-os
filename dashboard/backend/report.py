@@ -21,7 +21,7 @@ def _minutes(a, b):
 
 
 def build_report(data):
-    orders = data.get_orders(include_done=True)
+    orders = [o for o in data.get_orders(include_done=True) if o.get("source") != "table_open"]   # water at seating is not an order
     approvals = data.get_approvals()
     menu = data.get_menu()
 

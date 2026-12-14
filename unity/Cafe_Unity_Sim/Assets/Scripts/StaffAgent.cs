@@ -1,4 +1,4 @@
-// StaffAgent.cs — موظف: عنده دور وطابور مهام بينفذها وحدة وحدة.
+﻿// StaffAgent.cs — موظف: عنده دور وطابور مهام بينفذها وحدة وحدة.
 // الحمل: صينية تحت الأغراض، والتنزيل بيتحرك بنعومة من الإيد للمكان. أدوات: فوطة (مسح طاولة/كاونتر)، ممسحة (أرض)، صندوق (مستودع).
 using System.Collections;
 using System.Collections.Generic;
@@ -55,7 +55,18 @@ public class StaffAgent : MonoBehaviour
 
     void Start() { StartCoroutine(Worker()); }
 
-    public void Enqueue(IEnumerator task) => tasks.Enqueue(task);
+    public void Enqueue(IEnumerator task) { tasks.Enqueue(task); Watch(false); }
+    SmartWatch watch; void Watch(bool urgent) { if (!watch) watch = GetComponentInChildren<SmartWatch>(); if (watch) watch.Ping(urgent); }
+
+    /// زبون نادى / طلب جاهز / فاتورة: بتنحط أول الطابور، وإذا الموظف بنص شغلة هدوء (مسح، ممسحة) أو دورية بيوقفها ويروح فوراً
+    public void EnqueueUrgent(IEnumerator task)
+    {
+        var rest = tasks.ToArray(); tasks.Clear();
+        tasks.Enqueue(task);
+        foreach (var t in rest) tasks.Enqueue(t);
+        Watch(true);
+        if (OnChore || !busy) { if (OnChore && CafeSim.I) CafeSim.I.ChoreInterrupted(this); StopDuty(); }
+    }
 
     IEnumerator Worker()
     {

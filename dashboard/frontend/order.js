@@ -22,6 +22,11 @@
   const arAllergen = (a) => ALLERGEN_AR[a] || a;
 
   let menu = [], cart = new Map(), current = null, pollTimer = null, lastStatus = null, audio = null;
+  // cart: key (code|mods) -> {code, mods, mods_ar, unit, qty}. options: item_code -> {groups, milk_swap, ...}
+  let options = {}, prefs = { allergies: new Set(), wants: new Set() }, custom = null;
+  const PREF_KEY = "smartcafe_prefs";
+  const ALLERGY_CHIPS = [["Milk", "ألبان"], ["Gluten", "جلوتين"], ["Tree nuts", "مكسرات"], ["Eggs", "بيض"], ["Soy", "صويا"], ["Sesame", "سمسم"]];
+  const WANT_CHIPS = [["no_sugar", "بدون سكر مضاف"], ["vegan", "نباتي"], ["no_caffeine", "بدون كافيين"]];
 
   // ---------- small helpers ----------
   const orderKey = () => `smartcafe_order_${TABLE}`;
@@ -48,6 +53,8 @@
   function show(view) {
     for (const v of ["v-error", "v-menu", "v-track"]) $(v).hidden = v !== view;
     $("cartbar").hidden = view !== "v-menu" || !cart.size;
+    $("chat-open").hidden = view !== "v-menu";
+    if (view !== "v-menu") $("chat").hidden = true;
   }
   function beep(times = 2) {
     try {
@@ -78,8 +85,130 @@
   }
   function cartTotals() {
     let n = 0, total = 0;
-    for (const [code, qty] of cart) { const m = menu.find((x) => x.item_code === code); n += qty; total += price(m) * qty; }
+    for (const l of cart.values()) { n += l.qty; total += l.unit * l.qty; }
     return { n, total };
+  }
+  const lineKey = (code, mods) => code + "|" + [...(mods || [])].sort().join(",");
+  function plainQty(code) { return cart.get(lineKey(code, []))?.qty || 0; }
+  function itemQty(code) { let q = 0; for (const l of cart.values()) if (l.code === code) q += l.qty; return q; }
+
+  // ---------- customising one item (size, milk, extras, without ...) ----------
+  const groupsOf = (code) => options[code]?.groups || [];
+  function optBad(o) {                       // an option the guest's allergies rule out
+    return (o.allergens_add || []).some((a) => prefs.allergies.has(a));
+  }
+  function defaultsFor(m) {
+    const sel = {};
+    for (const g of groupsOf(m.item_code)) {
+      if (g.kind !== "single") { sel[g.key] = new Set(); continue; }
+      let o = g.options.find((x) => x.default) || g.options[0];
+      if (g.key === "milk" && prefs.allergies.has("Milk")) o = g.options.find((x) => x.dairy_free && x.available && !optBad(x)) || o;
+      if (g.key === "sugar" && prefs.wants.has("no_sugar")) o = g.options.find((x) => x.no_sugar) || o;
+      sel[g.key] = o.id;
+    }
+    if (prefs.wants.has("no_caffeine") && groupsOf(m.item_code).some((g) => g.options.some((x) => x.id === "decaf_shot"))) sel.extra.add("decaf_shot");
+    return sel;
+  }
+  function selToMods(sel) {
+    const out = [];
+    for (const [k, v] of Object.entries(sel)) {
+      if (v instanceof Set) v.forEach((id) => out.push(`${k}:${id}`)); else if (v) out.push(`${k}:${v}`);
+    }
+    return out;
+  }
+  function priceOf(m, sel) {                  // the same sum the server makes (the server re-prices on confirm)
+    let p = price(m), labels = [], al = new Set(m.allergens || []), prep = 0;
+    for (const g of groupsOf(m.item_code)) {
+      const ids = g.kind === "single" ? [sel[g.key]] : [...(sel[g.key] || [])];
+      for (const id of ids) {
+        const o = g.options.find((x) => x.id === id);
+        if (!o) continue;
+        if (o.default && g.key !== "size") continue;
+        p += Number(o.price || 0); prep += Number(o.prep || 0);
+        if (g.key !== "size" || o.id !== "M") labels.push(o.label_ar);
+        (o.allergens_remove || []).forEach((a) => al.delete(a));
+        (o.allergens_add || []).forEach((a) => al.add(a));
+      }
+    }
+    return { unit: Math.round(p * 1000) / 1000, label: labels.join("، "), allergens: [...al], prep };
+  }
+  function openCustom(code, mods) {
+    const m = menu.find((x) => x.item_code === code); if (!m) return;
+    const sel = defaultsFor(m);
+    for (const md of mods || []) {
+      const [k, id] = md.split(":");
+      if (sel[k] instanceof Set) sel[k].add(id); else sel[k] = id;
+    }
+    custom = { m, sel, qty: 1 };
+    renderCustom(); $("csheet").hidden = false;
+  }
+  function renderCustom() {
+    const { m, sel, qty } = custom;
+    const pr = priceOf(m, sel);
+    const hit = pr.allergens.filter((a) => prefs.allergies.has(a));
+    $("c-title").textContent = m.name_ar || m.name_en;
+    $("c-sub").textContent = [m.main_ingredients_ar, m.prep_min ? `⏱️ ${m.prep_min}–${Math.ceil(m.prep_max + pr.prep)} د` : ""].filter(Boolean).join(" · ");
+    $("c-groups").innerHTML = groupsOf(m.item_code).map((g) => `<fieldset class="cg"><legend>${esc(g.label_ar)}${g.kind === "multi" ? ' <small>(اختياري)</small>' : ""}</legend><div class="copts">${
+      g.options.map((o) => {
+        const on = g.kind === "single" ? sel[g.key] === o.id : sel[g.key].has(o.id);
+        const bad = optBad(o) || (prefs.wants.has("no_sugar") && o.no_sugar_bad);
+        const dis = !o.available;
+        const delta = Number(o.price || 0);
+        const note = dis ? "خلص" : bad ? "ما بيناسبك" : "";
+        return `<label class="copt ${on ? "on" : ""} ${dis || bad ? "dim" : ""}"><input type="${g.kind === "single" ? "radio" : "checkbox"}" name="g-${g.key}" data-g="${esc(g.key)}" value="${esc(o.id)}" ${on ? "checked" : ""} ${dis ? "disabled" : ""}>
+          <span>${esc(o.label_ar)}</span>${delta ? `<small class="num">${delta > 0 ? "+" : "−"}${Math.abs(delta).toFixed(2)}</small>` : ""}${note ? `<em>${note}</em>` : ""}</label>`;
+      }).join("")}</div></fieldset>`).join("") || `<p class="muted">هالصنف بيجي زي ما هو.</p>`;
+    $("c-allergy").innerHTML = hit.length ? `<div class="err">⚠️ فيه ${hit.map(arAllergen).join("، ")} وإنت محدد حساسية منه.</div>` : "";
+    $("c-qty").textContent = qty;
+    $("c-price").textContent = jod(pr.unit * qty);
+    $("c-add").disabled = !!hit.length;
+  }
+  function addCustom() {
+    const { m, sel, qty } = custom;
+    const mods = selToMods(sel), pr = priceOf(m, sel);
+    const groups = groupsOf(m.item_code);
+    const real = mods.filter((md) => {          // defaults are not printed and do not split the cart lines
+      const [k, id] = md.split(":"); const o = groups.find((g) => g.key === k)?.options.find((x) => x.id === id);
+      return o && !(o.default && k !== "size") && !(k === "size" && id === "M");
+    });
+    const key = lineKey(m.item_code, real);
+    const l = cart.get(key) || { code: m.item_code, mods: real, mods_ar: pr.label, unit: pr.unit, qty: 0 };
+    l.qty = Math.min(20, l.qty + qty); cart.set(key, l);
+    $("csheet").hidden = true; custom = null;
+    rerender(); toast(`✓ انضاف ${m.name_ar || m.name_en}${pr.label ? " (" + pr.label + ")" : ""}`);
+  }
+  function rerender() {
+    renderMenu(document.querySelector("#cats .on")?.dataset.cat || ""); renderCartBar();
+    if (!$("sheet").hidden) renderSheet();
+  }
+
+  // ---------- preferences (allergies, no sugar, vegan): filter and adapt the menu ----------
+  function loadPrefs() {
+    try { const p = JSON.parse(localStorage.getItem(PREF_KEY) || "{}"); prefs.allergies = new Set(p.a || []); prefs.wants = new Set(p.w || []); } catch { /* private */ }
+  }
+  function savePrefs() { try { localStorage.setItem(PREF_KEY, JSON.stringify({ a: [...prefs.allergies], w: [...prefs.wants] })); } catch { /* private */ } }
+  function renderPrefs() {
+    const chip = (set, [k, a]) => `<button type="button" class="pchip ${set.has(k) ? "on" : ""}" data-pref="${set === prefs.allergies ? "a" : "w"}:${esc(k)}">${esc(a)}</button>`;
+    $("prefs").innerHTML = `<summary>🎯 تفضيلاتي ${prefs.allergies.size + prefs.wants.size ? `<b>(${prefs.allergies.size + prefs.wants.size})</b>` : ""}</summary>
+      <small>عندي حساسية من</small><div class="pchips">${ALLERGY_CHIPS.map((c) => chip(prefs.allergies, c)).join("")}</div>
+      <small>أفضّل</small><div class="pchips">${WANT_CHIPS.map((c) => chip(prefs.wants, c)).join("")}</div>`;
+  }
+  function fitFor(m) {                         // -> ["ok"|"adapt"|"bad", text]
+    const al = (m.allergens || []).filter((a) => prefs.allergies.has(a));
+    const o = options[m.item_code] || {};
+    if (al.length) {
+      if (al.length === 1 && al[0] === "Milk" && o.dairy_free_possible) return ["adapt", "منبدّل الحليب لك تلقائياً"];
+      return ["bad", "ما بيناسبك: فيه " + al.map(arAllergen).join("، ")];
+    }
+    if (prefs.wants.has("vegan") && !(m.dietary_tags || []).includes("Vegan")) {
+      if ((m.allergens || []).every((a) => a === "Milk") && o.dairy_free_possible) return ["adapt", "نباتي مع حليب نباتي"];
+      return ["bad", "مش نباتي"];
+    }
+    if (prefs.wants.has("no_sugar") && /Cakes|Pastries|Smoothie|Juice/.test(`${m.category_en} ${m.name_en}`) && !/croissant/i.test(m.name_en)) return ["bad", "فيه سكر"];
+    if (prefs.wants.has("no_caffeine") && m.caffeine === "Yes") {
+      return groupsOf(m.item_code).some((g) => g.options.some((x) => x.id === "decaf_shot")) ? ["adapt", "منعمله بدون كافيين"] : ["bad", "فيه كافيين"];
+    }
+    return ["ok", ""];
   }
   function renderCartBar() {
     const { n, total } = cartTotals();
@@ -93,6 +222,7 @@
       : `<button class="add" type="button" data-inc="${esc(code)}">أضف</button>`;
   }
   function renderMenu(filter = "") {
+    const fitOnly = $("fitonly")?.checked;
     const groups = new Map();
     for (const m of menu) {
       const cat = m.category_ar || m.category_en || "أخرى";
@@ -102,15 +232,22 @@
     }
     $("items").innerHTML = [...groups].map(([cat, items]) => `<h2 class="catname">${esc(cat)}</h2>` + items.map((m) => {
       const out = m.stock_status === "OUT";
+      const [fit, fitText] = fitFor(m);
+      if (fitOnly && fit === "bad") return "";
+      const custom = groupsOf(m.item_code).length > 0;
       const tags = [
+        m.prep_min ? `<span class="tag">⏱️ ${m.prep_min === m.prep_max ? m.prep_min : m.prep_min + "–" + m.prep_max} د</span>` : "",
+        options[m.item_code]?.milk_swap ? `<span class="tag dash">حسب نوع الحليب</span>` : "",
+        fit === "adapt" ? `<span class="tag adapt">${esc(fitText)}</span>` : fit === "bad" ? `<span class="tag no">${esc(fitText)}</span>` : "",
         ...(m.allergens || []).map((a) => `<span class="tag al">${esc(arAllergen(a))}</span>`),
         m.caffeine === "Yes" ? `<span class="tag">فيه كافيين</span>` : "",
         out ? `<span class="tag out">نفد حالياً</span>` : "",
       ].join("");
-      return `<div class="item">${thumb(m)}<div>
+      return `<div class="item ${fit === "bad" ? "unfit" : ""}">${thumb(m)}<div>
           <h3>${esc(m.name_ar || m.name_en)}</h3><div class="en">${esc(m.name_en)}${m.size && m.size !== "Std" ? " · " + esc(m.size) : ""}</div>
           <div class="price num">${m.offer_pct ? `<s style="opacity:.55">${jod(m.price_jod)}</s> ${jod(m.offer_price_jod)} <span class="tag" style="background:#fde68a;color:#78350f">🔥 ${esc(m.offer_label_ar || "عرض اليوم")}</span>` : jod(m.price_jod)}</div><div class="tags">${tags}</div></div>
-        <div>${out ? "" : stepper(m.item_code, cart.get(m.item_code) || 0)}</div></div>`;
+        <div class="act">${out ? "" : custom ? `<button class="add" type="button" data-custom="${esc(m.item_code)}">خصّص وأضف</button>${itemQty(m.item_code) ? `<small class="num inq">بطلبك × ${itemQty(m.item_code)}</small>` : ""}`
+          : stepper(lineKey(m.item_code, []), plainQty(m.item_code))}</div></div>`;
     }).join("")).join("") || `<p class="muted">ما في أصناف بهالقسم.</p>`;
   }
   function renderCats() {
@@ -118,33 +255,39 @@
     $("cats").innerHTML = `<button type="button" class="on" data-cat="">الكل</button>` +
       cats.map((c) => `<button type="button" data-cat="${esc(c)}">${esc(c)}</button>`).join("");
   }
-  function changeQty(code, delta) {
-    const q = Math.max(0, Math.min(20, (cart.get(code) || 0) + delta));
-    q ? cart.set(code, q) : cart.delete(code);
-    const active = document.querySelector("#cats .on")?.dataset.cat || "";
-    renderMenu(active); renderCartBar();
-    if (!$("sheet").hidden) renderSheet();
+  function changeQty(key, delta) {
+    if (!key.includes("|")) key = lineKey(key, []);              // a plain item code (upsell, chat)
+    let l = cart.get(key);
+    if (!l) {
+      const code = key.split("|")[0], m = menu.find((x) => x.item_code === code);
+      if (!m || delta <= 0) return;
+      l = { code, mods: [], mods_ar: "", unit: price(m), qty: 0 };
+    }
+    l.qty = Math.max(0, Math.min(20, l.qty + delta));
+    l.qty ? cart.set(key, l) : cart.delete(key);
+    rerender();
   }
 
   // ---------- review + confirm ----------
   function renderSheet() {
-    const lines = [...cart].map(([code, qty]) => ({ m: menu.find((x) => x.item_code === code), qty }));
     $("s-table").textContent = TABLE;
-    $("s-lines").innerHTML = lines.map(({ m, qty }) => `<tr><td>${esc(m.name_ar || m.name_en)}</td>
-      <td>${stepper(m.item_code, qty)}</td><td class="num">${jod(price(m) * qty)}</td></tr>`).join("");
+    $("s-lines").innerHTML = [...cart].map(([key, l]) => { const m = menu.find((x) => x.item_code === l.code) || {};
+      return `<tr><td>${esc(m.name_ar || m.name_en)}${l.mods_ar ? `<br><small class="muted">${esc(l.mods_ar)}</small>` : ""}</td>
+      <td>${stepper(key, l.qty)}</td><td class="num">${jod(l.unit * l.qty)}</td></tr>`; }).join("");
     $("s-total").textContent = jod(cartTotals().total);
     if (!$("s-allergies").children.length) {
       const all = [...new Set(menu.flatMap((m) => m.allergens || []))].sort();
       $("s-allergies").innerHTML = all.map((a) => `<label><input type="checkbox" value="${esc(a)}">${esc(arAllergen(a))}</label>`).join("");
       $("s-allergies").addEventListener("change", () => loadUpsell());
     }
+    $("s-allergies").querySelectorAll("input").forEach((i) => { if (prefs.allergies.has(i.value)) i.checked = true; });
     if (!cart.size) closeSheet();
     loadUpsell();
   }
   // ---------- "goes well with" (upselling): only items in stock, never what the guest is allergic to ----------
   let upsellKey = "";
   async function loadUpsell() {
-    const codes = [...cart.keys()];
+    const codes = [...new Set([...cart.values()].map((l) => l.code))];
     const allergies = [...document.querySelectorAll("#s-allergies input:checked")].map((x) => x.value);
     const key = codes.join(",") + "|" + allergies.join(",");
     if (key === upsellKey) return;
@@ -167,7 +310,7 @@
   async function confirmOrder() {
     beep(0);   // unlock audio on this tap so the later alert can sound
     const body = {
-      items: [...cart].map(([item_code, qty]) => ({ item_code, qty })),
+      items: [...cart.values()].map((l) => ({ item_code: l.code, qty: l.qty, mods: l.mods })),
       allergies: [...$("s-allergies").querySelectorAll("input:checked")].map((i) => i.value),
       note: $("s-note").value.trim(),
     };
@@ -193,7 +336,7 @@
     $("title").textContent = "طلبك";
     $("t-no").textContent = "#" + o.pickup_no;
     $("t-meta").textContent = `${o.order_id} · طاولة ${o.table_id}`;
-    $("t-lines").innerHTML = o.items.map((l) => `<tr><td>${esc(l.name_ar || l.name_en)}</td><td class="num">× ${l.qty}</td><td class="num">${jod(l.line_total_jod)}</td></tr>`).join("");
+    $("t-lines").innerHTML = o.items.map((l) => `<tr><td>${esc(l.name_ar || l.name_en)}${l.mods_ar ? `<br><small class="muted">${esc(l.mods_ar)}</small>` : ""}${l.auto ? ` <span class="tag">${esc(l.auto)}</span>` : ""}</td><td class="num">× ${l.qty}</td><td class="num">${jod(l.line_total_jod)}</td></tr>`).join("");
     $("t-total").textContent = jod(o.total_jod);
 
     if (Array.isArray(o.steps)) {
@@ -216,7 +359,8 @@
 
     const etaOn = o.status === "approved" && o.eta_min && ["new", "preparing"].includes(o.prep_status);
     $("t-eta").hidden = !etaOn;
-    if (etaOn) $("t-eta").innerHTML = `الوقت المتوقع: حوالي <b class="num">${o.eta_min}</b> ${o.eta_min <= 10 && o.eta_min > 2 ? "دقايق" : "دقيقة"}`;
+    if (etaOn) $("t-eta").innerHTML = `الوقت المتوقع: حوالي <b class="num">${o.eta_min}</b> ${o.eta_min <= 10 && o.eta_min > 2 ? "دقايق" : "دقيقة"}
+      <small style="display:block;opacity:.75;font-size:13px">🧠 الوكيل حسبه من الدور على البار والمطبخ${o.prep_status === "preparing" ? "، وطلبك قيد التحضير" : ""}</small>`;
     $("t-push").hidden = !pushSupported() || ["ready", "picked_up"].includes(o.prep_status) || o.status === "rejected";
 
     let notice = "";
@@ -238,8 +382,8 @@
   }
   function renderPager(o) {
     const state = o.status === "rejected" ? ["", "الطلب ما انقبل"]
-      : o.prep_status === "picked_up" ? ["", "استلمت طلبك ✓"]
-      : o.prep_status === "ready" ? ["ready", "جاهز! تفضّل استلمه"]
+      : o.prep_status === "picked_up" ? ["", "وصل طلبك ✓ صحتين"]
+      : o.prep_status === "ready" ? ["ready", "جاهز! النادل جايبه لعندك"]
       : o.prep_status === "almost_ready" ? ["soon", "قرب يجهز"]
       : ["wait", "بنرنّ عليك أول ما يجهز"];
     $("pager").className = "pager " + state[0];
@@ -263,7 +407,7 @@
     title = title || (ready ? "طلبك جاهز!" : "طلبك قرب يجهز");
     $("alert").className = "alert" + (ready ? " ready" : "");
     $("a-big").textContent = title;
-    $("a-sub").textContent = sub || (ready ? "تفضّل استلمه من عند الكاشير." : "تقدر تتوجه للكاشير هلأ عشان تستلمه.");
+    $("a-sub").textContent = sub || (ready ? "النادل جايبه لطاولتك هلأ." : "دقيقة وبيكون جاهز، النادل بيجيبه لطاولتك.");
     $("a-no").textContent = "#" + o.pickup_no;
     $("alert").hidden = false; $("a-ok").focus();
     ring(ready);
@@ -332,7 +476,10 @@
     try {
       const r = await Api.callStaff(TABLE, reason);
       // Shown only after the server confirmed it (specs: no "done" before the tool succeeded).
-      svcStatus(r.new ? "✓ وصل طلبك للموظف، رح يجيك حالاً." : "✓ طلبك واصل للموظف من قبل، رح يجيك حالاً.", "ok");
+      svcStatus(r.new ? "✓ وصل طلبك، الوكيل بيبعتلك موظف هلأ." : "✓ طلبك واصل من قبل، الموظف بالطريق.", "ok");
+      setTimeout(async () => {                    // who the agent sent (shown on their watch too)
+        try { const a = await Api.staffAlert(r.alert.alert_id); if (a.staff_id && a.status === "open") svcStatus(`🧑‍🍳 ${a.staff_id} جاي لعندك (وصله تنبيه عالساعة)`, "ok"); } catch { /* keep the first text */ }
+      }, 1500);
       $("svc-call").classList.add("sent");
       watchAlert("call", r.alert.alert_id, "svc-call", "✓ الموظف لبّى طلبك. إذا بدك إشي ثاني اضغط مرة ثانية.");
     } catch (e) { if (e.status === 401) sessionEnded(); else svcStatus("ما قدرنا نوصل للموظف: " + e.message, "bad"); }
@@ -365,7 +512,7 @@
       const t = await Api.tab(TABLE);
       $("tab-table").textContent = TABLE;
       $("tab-lines").innerHTML = t.orders.flatMap((o) => o.items.map((l) =>
-        `<tr><td>${esc(l.name_ar || l.name_en)}${o.status === "pending" ? ' <span class="tag al">بانتظار التأكيد</span>' : ""}</td>
+        `<tr><td>${esc(l.name_ar || l.name_en)}${l.mods_ar ? `<br><small class="muted">${esc(l.mods_ar)}</small>` : ""}${l.auto ? ` <span class="tag">${esc(l.auto)}</span>` : ""}${o.status === "pending" ? ' <span class="tag al">بانتظار التأكيد</span>' : ""}</td>
          <td class="num">× ${l.qty}</td><td class="num">${jod(l.line_total_jod)}</td></tr>`)).join("")
         || `<tr><td class="muted">ما في طلبات على الطاولة لسا.</td></tr>`;
       $("tab-total").textContent = jod(t.total_jod);
@@ -456,6 +603,32 @@
       : "انتهت جلسة الطاولة. المس بطاقة NFC على طاولتك من جديد.");
   }
 
+  // ---------- menu assistant (answers from this café's menu only) ----------
+  const chatItems = {};
+  const chatHist = [];
+  let chatSeq = 0;
+  function chatMsg(who, html) {
+    const d = document.createElement("div"); d.className = "cmsg " + who; d.innerHTML = html;
+    $("chat-log").appendChild(d); $("chat-log").scrollTop = $("chat-log").scrollHeight;
+  }
+  async function askChat(text) {
+    $("chat-in").value = ""; chatMsg("me", esc(text));
+    const wait = document.createElement("div"); wait.className = "cmsg bot"; wait.textContent = "…"; $("chat-log").appendChild(wait);
+    const allergies = [...prefs.allergies].map((a) => ({ Milk: "حساسية حليب", Gluten: "حساسية جلوتين", "Tree nuts": "حساسية مكسرات", Eggs: "حساسية بيض", Soy: "حساسية صويا", Sesame: "حساسية سمسم" }[a] || "")).join(" ");
+    const wants = [...prefs.wants].map((w) => ({ no_sugar: "بدون سكر", vegan: "نباتي", no_caffeine: "بدون كافيين" }[w] || "")).join(" ");
+    try {
+      const r = await fetch("/api/qr/chat", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: `${text} ${allergies} ${wants}`.trim().slice(0, 300), history: chatHist.slice(-8) }) });
+      const j = await r.json();
+      chatHist.push({ who: "me", text: text.slice(0, 300) }, { who: "bot", text: String(j.reply || "").slice(0, 300) });
+      const cards = (j.items || []).map((it) => { const id = "c" + (++chatSeq); chatItems[id] = it;
+        return `<div class="citem"><div><b>${esc(it.name_ar)}</b> <span class="num">${jod(it.price_jod)}</span><br><small>${esc(it.reason_ar || "")} · ⏱️ ${esc(it.prep)}</small></div>
+          <button type="button" class="add" data-chatadd="${id}">أضف</button></div>`; }).join("");
+      wait.remove();
+      chatMsg("bot", esc(j.reply || "").replace(/\n/g, "<br>") + (cards ? `<div class="citems">${cards}</div>` : ""));
+    } catch { wait.remove(); chatMsg("bot", "ما قدرت أوصل للمنيو هلأ، جرّب كمان شوي."); }
+  }
+
   // ---------- start ----------
   function startMenu() {
     $("title").textContent = "اطلب من طاولتك";
@@ -491,7 +664,8 @@
     if (!data.tables.includes(TABLE)) return gate("المس بتلفونك بطاقة NFC الموجودة على طاولتك عشان تطلب.");
     $("tname").textContent = TABLE; $("tbadge").hidden = false;
     $("service").hidden = !live;
-    menu = data.items; renderCats();
+    menu = data.items; options = data.options || {}; renderCats();
+    loadPrefs(); renderPrefs();
     renderLoyalty();
     await useCard(false);
 
@@ -511,7 +685,14 @@
   // ---------- events ----------
   document.addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b) return;
-    if (b.dataset.inc) changeQty(b.dataset.inc, 1);
+    if (b.dataset.custom) openCustom(b.dataset.custom);
+    else if (b.dataset.pref) {
+      const [kind, k] = b.dataset.pref.split(/:(.*)/s); const set = kind === "a" ? prefs.allergies : prefs.wants;
+      set.has(k) ? set.delete(k) : set.add(k); savePrefs(); renderPrefs(); $("prefs").open = true; rerender();
+    }
+    else if (b.dataset.chatadd) { const it = chatItems[b.dataset.chatadd]; if (it) openCustom(it.item_code, it.mods); }
+    else if (b.dataset.ask) askChat(b.dataset.ask);
+    else if (b.dataset.inc) changeQty(b.dataset.inc, 1);
     else if (b.dataset.dec) changeQty(b.dataset.dec, -1);
     else if (b.dataset.cat !== undefined) {
       document.querySelectorAll("#cats button").forEach((x) => x.classList.toggle("on", x === b));
@@ -519,6 +700,21 @@
     }
   });
   $("review").addEventListener("click", openSheet);
+  $("c-groups").addEventListener("change", (e) => {
+    const i = e.target; if (!custom || !i.dataset.g) return;
+    if (i.type === "radio") custom.sel[i.dataset.g] = i.value;
+    else i.checked ? custom.sel[i.dataset.g].add(i.value) : custom.sel[i.dataset.g].delete(i.value);
+    renderCustom();
+  });
+  $("c-minus").addEventListener("click", () => { custom.qty = Math.max(1, custom.qty - 1); renderCustom(); });
+  $("c-plus").addEventListener("click", () => { custom.qty = Math.min(20, custom.qty + 1); renderCustom(); });
+  $("c-add").addEventListener("click", addCustom);
+  $("c-cancel").addEventListener("click", () => { $("csheet").hidden = true; custom = null; });
+  $("csheet").addEventListener("click", (e) => { if (e.target === $("csheet")) { $("csheet").hidden = true; custom = null; } });
+  $("fitonly").addEventListener("change", rerender);
+  $("chat-open").addEventListener("click", () => { $("chat").hidden = !$("chat").hidden; if (!$("chat").hidden) $("chat-in").focus(); });
+  $("chat-close").addEventListener("click", () => ($("chat").hidden = true));
+  $("chat-form").addEventListener("submit", (e) => { e.preventDefault(); const t = $("chat-in").value.trim(); if (t) askChat(t); });
   $("close-sheet").addEventListener("click", closeSheet);
   $("sheet").addEventListener("click", (e) => { if (e.target === $("sheet")) closeSheet(); });
   $("confirm").addEventListener("click", confirmOrder);

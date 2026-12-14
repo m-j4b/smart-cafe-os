@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#000">
+<title>ساعة الموظف · Smart Café OS</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:#0b0b0f;color:#f9fafb;font:15px/1.4 system-ui,"Segoe UI",Tahoma,sans-serif;display:grid;place-items:center}
+.face{width:min(92vw,360px);height:min(92vw,360px);border-radius:50%;background:radial-gradient(circle at 40% 30%,#1f2937,#000);border:12px solid #374151;
+  box-shadow:0 0 0 4px #111,0 20px 50px rgba(0,0,0,.6);display:grid;grid-template-rows:auto 1fr auto;padding:34px 30px;text-align:center;overflow:hidden}
+.face.buzz{animation:b .45s ease-in-out 4;border-color:#f59e0b}
+@keyframes b{0%,100%{transform:rotate(0)}25%{transform:rotate(-3deg)}75%{transform:rotate(3deg)}}
+.top{font:700 13px monospace;opacity:.75}.top b{color:#fbbf24}
+.card{display:grid;align-content:center;gap:6px}.card h1{font-size:22px;margin:0}.card p{margin:0;opacity:.9}
+.btns{display:flex;gap:8px;justify-content:center}
+button{border:0;border-radius:99px;padding:10px 16px;font:700 15px inherit;cursor:pointer}
+.ack{background:#2563eb;color:#fff}.done{background:#16a34a;color:#fff}.nav{background:#374151;color:#fff;padding:8px 12px}
+.st{font-size:12px;opacity:.8}.pick{position:fixed;top:10px;inset-inline:0;text-align:center}
+.pick a{color:#9ca3af;margin:0 6px;text-decoration:none}.pick a.on{color:#fbbf24;font-weight:700}
+.list{position:fixed;bottom:10px;inset-inline:0;text-align:center;font-size:12px;opacity:.7}
+</style>
+</head>
+<body>
+<nav class="pick" id="pick"></nav>
+<div class="face" id="face"><div class="top" id="top">⌚</div><div class="card" id="card">بحمّل…</div><div class="btns" id="btns"></div></div>
+<div class="list" id="list"></div>
+<script>
+const q = new URLSearchParams(location.search), SID = (q.get("staff") || "H1").toUpperCase();
+const NAME = { C: "الكاشير", H1: "صالة 1", H2: "صالة 2", H3: "صالة 3", K1: "باريستا", K2: "مطبخ" };
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+document.getElementById("pick").innerHTML = Object.keys(NAME).map((k) => `<a href="?staff=${k}" class="${k === SID ? "on" : ""}">${k}</a>`).join("");
+let idx = 0, cards = [], last = null, audio;
+function buzz() {
+  navigator.vibrate?.([200, 100, 200]);
+  try { audio = audio || new AudioContext(); const o = audio.createOscillator(), g = audio.createGain(); o.frequency.value = 1200; g.gain.value = .08; o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + .15); } catch {}
+  const f = document.getElementById("face"); f.classList.remove("buzz"); void f.offsetWidth; f.classList.add("buzz");
+}
+function render() {
+  const c = cards[idx];
+  document.getElementById("top").innerHTML = `<b>${SID}</b> · ${esc(NAME[SID] || "")} ${c ? "· " + esc(c.clock) : ""}`;
+  document.getElementById("card").innerHTML = c ? `<h1>${esc(c.title)}</h1><p>${esc(c.text)}</p>
+    <span class="st">${c.status === "sent" ? "📳 جديدة" : c.status === "acked" ? "👀 شفتها" : "✓ خلصت"}${c.by === "sim" ? " (محاكاة)" : ""}</span>` : "<p>ما في مهام هلأ ☕</p>";
+  document.getElementById("btns").innerHTML = c ? `${idx < cards.length - 1 ? `<button class="nav" data-n="1">‹</button>` : ""}
+    ${c.status === "sent" ? `<button class="ack" data-s="acked">تمام 👍</button>` : ""}${c.status !== "done" ? `<button class="done" data-s="done">خلصت ✓</button>` : ""}
+    ${idx > 0 ? `<button class="nav" data-n="-1">›</button>` : ""}` : "";
+  document.getElementById("list").textContent = cards.length ? `${idx + 1} / ${cards.length} · ${cards.filter((x) => x.status !== "done").length} مفتوحة` : "";
+}
+async function load() {
+  try {
+    const j = await (await fetch(`/api/watch/${SID}`)).json();
+    cards = j.cards || [];
+    if (cards[0] && last && cards[0].id !== last) { idx = 0; buzz(); }
+    last = cards[0]?.id || last || "none";
+    idx = Math.min(idx, Math.max(0, cards.length - 1));
+    render();
+  } catch {}
+}
+document.getElementById("btns").addEventListener("click", async (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.n) { idx = Math.max(0, Math.min(cards.length - 1, idx + Number(b.dataset.n))); return render(); }
+  const c = cards[idx];
+  await fetch(`/api/watch/${SID}/${c.id}/${b.dataset.s}`, { method: "POST" });
+  load();
+});
+load(); setInterval(load, 2500);
+</script>
+</body>
+</html>

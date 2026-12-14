@@ -1,4 +1,4 @@
-// CafeTable.cs — طاولة: الكراسي حولها، حالتها، ولمبة LED فوقها بلون الحالة.
+﻿// CafeTable.cs — طاولة: الكراسي حولها، حالتها، ولمبة LED فوقها بلون الحالة.
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -26,7 +26,8 @@ public class CafeTable : MonoBehaviour
     Color lampColor = Color.green; string lampPattern = "solid";
     public string lampState = "free";
     float serverLampAt = -999f;                                   // آخر مرة الخادم حدد اللون
-    bool ServerControls => Time.unscaledTime - serverLampAt < 90f;
+    // متصل والخادم بيبعت اللمبات (كل 5 ثواني): يونيتي بيعرض لونه بالزبط وما بيحط ولا لون من عنده (حتى طاولة "جرّب بنفسك")
+    bool ServerControls => Time.unscaledTime - serverLampAt < 90f || (CafeSim.I && CafeSim.I.LampsFromServer);
 
     static Dictionary<string, Transform> sceneByName;
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)] static void ResetCache() { sceneByName = null; }
@@ -119,7 +120,7 @@ public class CafeTable : MonoBehaviour
             _ => 1f
         };
         var sim = CafeSim.I;
-        if (sim && !sim.dayRunning && guests.Count == 0 && state != TableState.Spill && state != TableState.LeftBehind) k = 0f;   // الكافيه مسكر والطاولة فاضية: اللمبة طافية
+        if (sim && !ServerControls && !sim.dayRunning && guests.Count == 0 && state != TableState.Spill && state != TableState.LeftBehind) k = 0f;   // الكافيه مسكر والطاولة فاضية: اللمبة طافية
         var c = lampColor * k; c.a = 1f;
         ledMat.color = Color.Lerp(new Color(0.12f, 0.12f, 0.12f), lampColor, k);
         if (ledMat.HasProperty("_EmissionColor")) ledMat.SetColor("_EmissionColor", c * 1.6f);

@@ -1,4 +1,4 @@
-// VisionStreamer.cs — بث حي للكاميرا النشطة للداشبورد: ws://<server>:8000/ws/vision
+﻿// VisionStreamer.cs — بث حي للكاميرا النشطة للداشبورد: ws://<server>:8000/ws/vision
 // 12 إطار/ثانية، 640×480 JPEG. كل إطار = رسالة Binary فيها الـ JPEG خام (أو JSON base64 إذا sendAsJson).
 // الداشبورد بيقدر يبعت أوامر تبديل الكاميرا: {"type":"switch_camera","camera":"Cam_Kitchen_West"} أو "alias":"kitchen_cam" أو "index":3
 // التفاصيل الكاملة بـ unity_sim/vision_contract.md
@@ -167,7 +167,7 @@ public class VisionStreamer : MonoBehaviour
             byte[] jpg = Grab(c);
             byte[] payload; bool isText = sendAsJson;
             if (sendAsJson)
-                payload = Encoding.UTF8.GetBytes(new J().S("type", "frame").S("camera", c.name).S("alias", Alias(c.name)).N("seq", ++seq)
+                payload = Encoding.UTF8.GetBytes(new J().S("type", "frame").S("camera", c.name).S("alias", Alias(c.name)).B("cctv", !CameraRig.IsPov(c)).N("seq", ++seq)
                     .S("ts", DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss.fff")).N("width", width).N("height", height)
                     .S("jpeg_b64", Convert.ToBase64String(jpg)).ToString());
             else { payload = jpg; seq++; }
@@ -280,11 +280,11 @@ public class VisionStreamer : MonoBehaviour
         for (int i = 0; i < rig.cams.Count; i++)
         {
             if (i > 0) sb.Append(',');
-            sb.Append(new J().N("index", i + 1).S("camera", rig.cams[i].name).S("alias", Alias(rig.cams[i].name)).ToString());
+            sb.Append(new J().N("index", i + 1).S("camera", rig.cams[i].name).S("alias", Alias(rig.cams[i].name)).B("cctv", !CameraRig.IsPov(rig.cams[i])).ToString());   // POV = عين الزبون: بدون YOLO
         }
         sb.Append(']');
         return new J().S("type", "hello").S("role", "unity").Raw("cameras", sb.ToString()).S("active", rig.cams[rig.Active].name)
-            .S("active_alias", Alias(rig.cams[rig.Active].name)).N("fps", fps).N("width", width).N("height", height)
+            .S("active_alias", Alias(rig.cams[rig.Active].name)).B("active_cctv", !CameraRig.IsPov(rig.cams[rig.Active])).N("fps", fps).N("width", width).N("height", height)
             .S("format", sendAsJson ? "json_base64" : "binary_jpeg").B("analysis", analyzeAllCameras)
             .Raw("table_rois", TableRois()).ToString();
     }
@@ -294,7 +294,7 @@ public class VisionStreamer : MonoBehaviour
     {
         if (!rig || rig.cams.Count == 0) return;
         var c = rig.cams[rig.Active];
-        SendText(new J().S("type", "camera_changed").S("camera", c.name).S("alias", Alias(c.name)).N("index", rig.Active + 1).ToString());
+        SendText(new J().S("type", "camera_changed").S("camera", c.name).S("alias", Alias(c.name)).B("cctv", !CameraRig.IsPov(c)).N("index", rig.Active + 1).ToString());
     }
 
     void HandleInbox()

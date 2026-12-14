@@ -1,4 +1,4 @@
-// Walker.cs — يمشي الشخصية على نقاط (بدون NavMesh) مع تجنب تصادم بسيط (Avoidance):
+﻿// Walker.cs — يمشي الشخصية على نقاط (بدون NavMesh) مع تجنب تصادم بسيط (Avoidance):
 // يبتعد عن الشخصيات الثانية وعن الطاولات (إلا الطاولة اللي رايح عليها)، ورجليه دايماً على الأرض (Y ثابت).
 using System.Collections;
 using System.Collections.Generic;
@@ -25,11 +25,13 @@ public class Walker : MonoBehaviour
     public static float FloorY => CafeSim.I ? CafeSim.I.floorY : 0f;
 
     /// لما مهمة تنقطع بالنص (stop_duty): يوقف مكانه
-    public void Halt() { Moving = false; }
+    public void Halt() { Moving = false; gen++; }
+    int gen;                                 // آخر أمر مشي هو اللي بيمشي (أمر جديد بيلغي القديم بدل ما يتصارعوا)
 
     public IEnumerator Follow(Vector3[] points)
     {
         Moving = true;
+        int myGen = ++gen;
         for (int pi = 0; pi < points.Length; pi++)
         {
             var target = points[pi]; target.y = FloorY;
@@ -37,6 +39,7 @@ public class Walker : MonoBehaviour
             float bestDist = float.MaxValue, lastProgress = Time.time;
             while (true)
             {
+                if (!this || gen != myGen) yield break;   // الشخص انمسح (طلع/تنظّف) والكوروتين لسا شغّال على CafeSim
                 var pos = transform.position;
                 Vector3 flat = target - pos; flat.y = 0;
                 float dist = flat.magnitude;

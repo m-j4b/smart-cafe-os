@@ -1,4 +1,4 @@
-// CafeSim.cs — عقل المحاكاة داخل Unity: يستقبل أوامر السيرفر، يشغّل اليوم والسيناريوهات، ويرسل أحداث الكاميرات.
+﻿// CafeSim.cs — عقل المحاكاة داخل Unity: يستقبل أوامر السيرفر، يشغّل اليوم والسيناريوهات، ويرسل أحداث الكاميرات.
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
@@ -86,7 +86,8 @@ public partial class CafeSim : MonoBehaviour   // باقي الكلاس: CafeSim
         SpawnParkedCars();
         if (!FindFirstObjectByType<CityLife>()) gameObject.AddComponent<CityLife>();   // سيارات ومشاة بالشارع
         StartCoroutine(OccupancyLoop());                                                // عدد الزباين القاعدين فعلاً للداشبورد
-        StartCoroutine(StateSyncLoop());                                                // حالة كل الطاولات للخادم (unity_state)
+        StartCoroutine(StateSyncLoop());
+        StartCoroutine(RandomSpillLoop());                                              // انسكابات عشوائية عالأرض (الوكيل بيقرر مين يمسح)                                                // حالة كل الطاولات للخادم (unity_state)
         if (net) net.OnConnected += () => SendUnityState("connected");
     }
 
@@ -138,6 +139,7 @@ public partial class CafeSim : MonoBehaviour   // باقي الكلاس: CafeSim
             s.walker.FaceNow(look);
             if (p.role == StaffRole.Waiter) { var me = s; s.idle = () => Patrol(me); s.idleDelay = Random.Range(0.5f, 2f); }
             else if (p.role == StaffRole.Kitchen) { var me = s; s.idle = () => StationIdle(me); }
+            SmartWatch.Attach(s);                                   // ساعة ذكية عالرسغ: مهام الوكيل بتوصلها
             staff.Add(s);
         }
     }
@@ -195,6 +197,7 @@ public partial class CafeSim : MonoBehaviour   // باقي الكلاس: CafeSim
         GloveFix.Apply(model);
         s.anim = model.AddComponent<ProceduralWalk>();
         if (old) Destroy(old.gameObject);
+        SmartWatch.Attach(s, model);
     }
 
     IEnumerator ScViolation(string id, string kind)
@@ -429,7 +432,8 @@ public partial class CafeSim : MonoBehaviour   // باقي الكلاس: CafeSim
         bool hallJob = r == StaffRole.Waiter || r == StaffRole.Cleaner || alt.Contains(StaffRole.Waiter);
         if (pool.Count == 0 && hallJob) pool = staff.Where(s => s && s.role == StaffRole.Waiter).ToList();   // شغل صالة ما بيروح لموظف المطبخ
         if (pool.Count == 0) pool = on;
-        return pool.OrderBy(s => s.Load).FirstOrDefault();
+        // اللي فاضي أو بشغلة هدوء (مسح/ممسحة) قبل اللي بإيده زبون
+        return pool.OrderBy(s => s.Busy && !s.OnChore ? 1 : 0).ThenBy(s => s.Load).FirstOrDefault();
     }
 
     float SimSec(float simMinutes) => dayRunning ? simMinutes / Mathf.Max(0.1f, simMinPerSec) : simMinutes / 4f;
@@ -463,7 +467,8 @@ public partial class CafeSim : MonoBehaviour   // باقي الكلاس: CafeSim
         {
             case "command": HandleCommand(m); break;
             case "agent_action": HandleAction(m); break;
-            case "journey": HandleJourney(raw); break;              // "جرّب بنفسك" (CafeSim.Journey.cs)
+            case "journey": HandleJourney(raw); break;
+            case "watch_ack": { var s = staff.FirstOrDefault(x => x && x.staffId == m.staff_id); var sw = s ? s.GetComponentInChildren<SmartWatch>() : null; if (sw) sw.Tick(m.status == "done"); break; }              // "جرّب بنفسك" (CafeSim.Journey.cs)
             case "staff_stats": HandleStaffStats(raw); break;       // الرقم فوق راس كل موظف
             case "table_lamp": case "table_lamps": HandleLamps(m.type, raw); break;   // لمبة الطاولة (lamp_contract.md)
             case "switch_camera":   // الداشبورد ممكن يبعتها على /ws/unity كمان
@@ -475,6 +480,7 @@ public partial class CafeSim : MonoBehaviour   // باقي الكلاس: CafeSim
                 break;
             case "day_clock":
                 if (!string.IsNullOrEmpty(m.clock)) clockMin = ParseClock(m.clock, clockMin);
+                if (m.rate > 0) simMinPerSec = m.rate <= 1f ? 2f * speed * m.rate : m.rate;   // رحلة جرّب بنفسك: الوقت أبطأ
                 if (m.status == "finished") StartCoroutine(EndDay());
                 break;
         }
@@ -499,6 +505,7 @@ public partial class CafeSim : MonoBehaviour   // باقي الكلاس: CafeSim
             case "set_day_speed": SetSpeed(Mathf.RoundToInt(m.speed)); break;
             case "stop_day": StartCoroutine(EndDay()); break;
             case "drink_spill": StartCoroutine(ScDrinkSpill(id, tb ?? "T2")); break;
+            case "floor_spill": case "spill_floor": MakeFloorSpill(null, id); net?.Done(id); break;
             case "lost_bag": StartCoroutine(ScLostBag(id, tb ?? "T4")); break;
             case "customer_seated": StartCoroutine(ScCustomerSeated(id, tb ?? "T4", m.persona)); break;
             case "wheelchair_door": StartCoroutine(ScWheelchair(id, m.persona)); break;
@@ -639,7 +646,7 @@ public partial class CafeSim : MonoBehaviour   // باقي الكلاس: CafeSim
             if (!dayPaused)
             {
                 clockMin += simMinPerSec * Time.unscaledDeltaTime;
-                if (clockMin >= nextArrivalMin && clockMin < closeMin - 40)
+                if (clockMin >= nextArrivalMin && clockMin < closeMin - LastSeatingMin)
                 {
                     nextArrivalMin = clockMin + NextGap(clockMin);
                     bool wheel = Random.value < 0.06f && wheelchairPrefabs.Count > 0 && waitingWheelchair == null;
@@ -649,7 +656,7 @@ public partial class CafeSim : MonoBehaviour   // باقي الكلاس: CafeSim
                         if (wheel) StartCoroutine(WheelchairArrival(dayCmdId, null, false));
                         else StartCoroutine(GroupVisit(dayCmdId, t, null, GroupSize(clockMin), null));
                     }
-                    else if (waitQueue.Count < 6) StartCoroutine(WaitingGroup(dayCmdId, GroupSize(clockMin), null));   // الصالة فل: بياخذوا بيجر
+                    else if (waitQueue.Count < 4 && waitQueue.Sum(x => x.group.Count) < 10) StartCoroutine(WaitingGroup(dayCmdId, GroupSize(clockMin), null));   // الصالة فل: بياخذوا بيجر
                 }
                 if (!evening && clockMin >= 18 * 60) { var rg = FindFirstObjectByType<CameraRig>(); if (rg) rg.SetEvening(true, false); else evening = true; }   // المسا لحاله
                 if (clockMin >= closeMin) { clockMin = closeMin; StartCoroutine(EndDay()); yield break; }
@@ -658,18 +665,41 @@ public partial class CafeSim : MonoBehaviour   // باقي الكلاس: CafeSim
         }
     }
 
+    const float LastSeatingMin = 60f;            // آخر ساعة قبل الإغلاق ما في زباين جداد
+
+    IEnumerator WaitSimUntil(float simMinutes, float untilClock)
+    {
+        float t = SimSec(simMinutes);
+        while (t > 0 && clockMin < untilClock) { if (!dayPaused) t -= Time.unscaledDeltaTime; yield return null; }
+    }
+
+    IEnumerator g0Leave(CafeTable t, List<CustomerAgent> group)
+    {
+        int i = 0;
+        foreach (var g in group) { if (g) StartCoroutine(Delayed(i++ * 0.8f, g.Leave())); }
+        yield return new WaitForSeconds(1.5f);
+        Ev("guest_left", t.id, dayCmdId, new J().S("camera", "table_cam").S("reason", "closing"));
+        t.SetState(TableState.NeedsCleaning);
+    }
+
     IEnumerator EndDay()
     {
         if (!dayRunning) yield break;
         dayRunning = false; Time.timeScale = 1;
-        foreach (var t in tables)
-            foreach (var g in t.guests.ToList()) if (g && !g.leaving) StartCoroutine(g.Leave());
         if (net && !string.IsNullOrEmpty(dayCmdId)) net.Done(dayCmdId);
+        // اللي لسا قاعدين (قليلين لأن كل مجموعة طلعت بوقتها قبل الإغلاق) بيطلعوا طاولة طاولة، مش كلهم مرة وحدة
+        var left = tables.Where(t => t && !IsJourneyTable(t) && t.guests.Any(g => g && !g.leaving)).OrderBy(_ => Random.value).ToList();
+        foreach (var t in left)
+        {
+            var group = t.guests.Where(g => g && !g.leaving).ToList();
+            StartCoroutine(g0Leave(t, group));
+            yield return new WaitForSeconds(Random.Range(2.5f, 5f));
+        }
         // تنظيف الإغلاق: كل طاولة فاضية بترجع نظيفة (واللمبة بتطفي لأن الكافيه مسكر)
         yield return new WaitForSeconds(8f);
         foreach (var t in tables)
         {
-            if (!t || t.guests.Count > 0 || t.state == TableState.Free) continue;
+            if (!t || t.guests.Count > 0 || t.state == TableState.Free || IsJourneyTable(t)) continue;
             ClearTableSilently(t);
             Ev("table_cleaned", t.id, dayCmdId, new J().S("camera", "table_cam").S("reason", "closing"));
         }
@@ -680,17 +710,19 @@ public partial class CafeSim : MonoBehaviour   // باقي الكلاس: CafeSim
     {
         guests = Mathf.Clamp(p != null && p.guests > 0 ? p.guests : guests, 1, Mathf.Max(1, t.seatPoints.Count > 0 ? t.seatPoints.Count : t.seats));
         t.SetState(TableState.Reserved);
-        relocatedTo.Remove(t.id);
+        relocatedTo.Remove(t.id); waterServed.Remove(t.id);
         var group = preSpawned ?? new List<CustomerAgent>();
         bool wantsChild = p != null && p.needs != null && p.needs.Contains("child_seat");
         // بعض المجموعات بتيجي بسيارة: بتصف بالباركينق، بينزلوا وبيمشوا عالرصيف للباب (CafeSim.Life.cs)
         var bay = preSpawned == null && dayRunning ? PickBay() : null;
         GameObject car = null;
         if (bay) yield return CarArrival(bay, c => car = c);
-        Vector3 spawnAt = car ? BehindCar(bay) : Door;
+        bool onFoot = false;
         if (preSpawned == null)
-            for (int i = 0; i < guests; i++)
-                group.Add(SpawnCustomer(spawnAt + Random.insideUnitSphere.With(y: 0) * 0.4f, false, wantsChild && i == guests - 1));
+        {
+            if (car) for (int i = 0; i < guests; i++) group.Add(SpawnCustomer(BehindCar(bay) + Random.insideUnitSphere.With(y: 0) * 0.4f, false, wantsChild && i == guests - 1));
+            else { group.AddRange(SpawnOnSidewalk(guests, wantsChild)); onFoot = true; }   // ماشيين: من الرصيف ورا بعض (قبل: كانوا يطلعوا كلهم بنص الباب)
+        }
         foreach (var g in group) { g.personaId = p != null ? p.id : "regular"; g.table = t; }
         if (car)
         {
@@ -699,14 +731,14 @@ public partial class CafeSim : MonoBehaviour   // باقي الكلاس: CafeSim
             yield return WalkGroup(group, path);
             StartCoroutine(CarDeparture(car, bay, group));
         }
+        else if (onFoot) yield return WalkToDoor(group);
 
         if (announceDoor) Ev("customer_entered", null, cmd, new J().N("guests", group.Count).S("camera", "door_cam"));
 
-        int done = 0;
-        foreach (var g in group) StartCoroutine(Then(g.GoSit(t), () => done++));
-        while (done < group.Count) yield return null;
+        yield return SitStaggered(group, t);
 
         t.SetState(TableState.Occupied);
+        ServeWater(t, group.Count, cmd);
         var needs = p?.needs ?? (wantsChild ? new[] { "child_seat" } : new string[0]);
         Ev("guest_seated", t.id, cmd, new J().N("guests", group.Count).Arr("needs", needs).S("persona", p != null ? p.id : "regular").S("camera", "table_cam"));
         if (wantsChild) Ev("need_detected", t.id, cmd, new J().S("need", "high_chair").S("camera", "table_cam"));
@@ -746,24 +778,35 @@ public partial class CafeSim : MonoBehaviour   // باقي الكلاس: CafeSim
     readonly List<WaitGroup> waitQueue = new List<WaitGroup>();
     int waitSeq;
 
-    Vector3 WaitSpot(int i) => Door + (door ? door.right : Vector3.right) * (1.4f + 0.9f * (i % 4)) + (door ? door.forward : Vector3.forward) * (0.8f * (i / 4));
+    // كل الناس المستنيين بخط واحد بالترتيب؛ لما مجموعة تفوت أو تمشي الباقي بيتقدّموا
+    void Reline()
+    {
+        int n = 0;
+        foreach (var w in waitQueue)
+            foreach (var g in w.group)
+            {
+                if (!g || g.leaving) continue;
+                var spot = LineSpot(n++);
+                if ((g.transform.position - spot).With(y: 0).sqrMagnitude > 0.09f) StartCoroutine(g.walker.Follow(new[] { spot }));
+            }
+    }
 
     IEnumerator WaitingGroup(string cmd, int guests, Persona p)
     {
         var w = new WaitGroup { id = "WG" + (++waitSeq), since = clockMin, persona = p };
         int slot = waitQueue.Count;
         waitQueue.Add(w);
-        for (int i = 0; i < guests; i++) w.group.Add(SpawnCustomer(Door + Random.insideUnitSphere.With(y: 0) * 0.4f));
+        w.group.AddRange(SpawnOnSidewalk(guests));
         foreach (var g in w.group) g.personaId = p != null ? p.id : "walk_in";
+        foreach (var g in w.group) if (g) g.exitPath = new[] { CityLife.I && CityLife.I.Ready ? B(15f, -4.75f) : Door - InDir * 6f };   // لو ملّوا: بيكملوا عالرصيف
         Ev("customer_entered", null, cmd, new J().N("guests", guests).S("camera", "door_cam"));
         Ev("waitlist_join", null, cmd, new J().N("guests", guests).S("group_id", w.id).S("camera", "door_cam"));
-        int k = 0;
-        foreach (var g in w.group) StartCoroutine(g.WalkTo(WaitSpot(slot) + Random.insideUnitSphere.With(y: 0) * 0.35f + Vector3.right * 0.01f * k++));
+        Reline();                                           // طابور واحد عالرصيف برّا (مش كتلة جوّا الباب)
         while (w.table == null)
         {
             if (clockMin - w.since > 25f || !dayRunning)   // ملّوا ومشيوا
             {
-                waitQueue.Remove(w);
+                waitQueue.Remove(w); Reline();
                 Ev("waitlist_left", null, cmd, new J().S("group_id", w.id).S("camera", "door_cam"));
                 foreach (var g in w.group) if (g) StartCoroutine(g.Leave());
                 yield break;
@@ -775,7 +818,7 @@ public partial class CafeSim : MonoBehaviour   // باقي الكلاس: CafeSim
             }
             yield return null;
         }
-        waitQueue.Remove(w);
+        waitQueue.Remove(w); Reline();
         StartCoroutine(w.group[0].RaiseHand(1.5f));        // البيجر رنّ
         yield return GroupVisit(cmd, w.table, p, w.group.Count, null, w.group, false);
     }
@@ -841,23 +884,27 @@ public partial class CafeSim : MonoBehaviour   // باقي الكلاس: CafeSim
         }
         else
         {
-        yield return WaitSim(Random.Range(15f, 25f));
+        float leaveBy = net && net.Connected ? closeMin + 999f : closeMin - Random.Range(4f, 40f);   // متصل: الخادم بيبعت closing_leave بالتدريج           // قبل الإغلاق كل مجموعة بتطلع بوقت مختلف
+        yield return WaitSimUntil(Random.Range(15f, 25f), leaveBy);
 
         if (dayRunning && randomIncidents && Random.value < 0.25f)
         {
             StartCoroutine(leader.RaiseHand(3));
             Ev("call_staff", t.id, cmd, new J().S("reason", Random.value < 0.5f ? "water" : "napkins").S("gesture", "raised_hand").S("camera", "table_cam"));
+            StartCoroutine(CallFallback(t));
         }
         if (dayRunning && randomIncidents && Random.value < 0.06f && t.spill == null) MakeSpill(t, cmd);
 
-        yield return WaitSim(Random.Range(15f, 25f));
+        yield return WaitSimUntil(Random.Range(15f, 25f), leaveBy);
         while (t.state == TableState.Spill) yield return null;
+        if (group.All(g => !g || g.leaving)) yield break;             // طلعوا وقت الإغلاق
 
         StartCoroutine(leader.RaiseHand(2));
         Ev("bill_requested", t.id, cmd, new J().S("gesture", "bill").S("camera", "table_cam"));
-        yield return WaitSim(Random.Range(4f, 8f));
+        yield return WaitSimUntil(Random.Range(4f, 8f), closeMin + 30f);
         }
 
+        if (group.All(g => !g || g.leaving)) yield break;
         t = GroupTable(group, t);                       // إذا النادل نقلهم لطاولة ثانية
         bool forget = dayRunning && randomIncidents && Random.value < 0.06f;
         if (forget) MakeLeftItem(t);
@@ -888,14 +935,17 @@ public partial class CafeSim : MonoBehaviour   // باقي الكلاس: CafeSim
     // ================================================================ incidents
     void MakeSpill(CafeTable t, string cmd)
     {
-        var cup = MenuItem("americano_m_hot");
-        cup.transform.position = t.TopCenter + Vector3.up * 0.04f;
-        cup.transform.rotation = Quaternion.Euler(90, Random.Range(0, 360), 0);
+        // موديلات بليندر: كاسة ورق مقلوبة عالطاولة (والقهوة سايلة منها) + بقعة لامعة عالأرض جنب الطاولة
+        var side = (t.transform.right * (Random.value < 0.5f ? 1 : -1)).With(y: 0).normalized;
+        var cup = SpillModel("KnockedCup", t.id + "_KnockedCup");
+        cup.transform.position = (t.TopCenter + side * 0.18f).With(y: t.TopCenter.y + 0.002f);
+        cup.transform.rotation = Quaternion.LookRotation(side) * Quaternion.Euler(0, Random.Range(-25f, 25f), 0);
         t.items.Add(cup);
-        var puddle = Prim(PrimitiveType.Cylinder, new Vector3(0.6f, 0.003f, 0.45f), new Color(0.35f, 0.2f, 0.08f), t.id + "_Spill");
-        puddle.transform.position = t.transform.position + t.transform.right * (t.seatRadius * 0.6f) + Vector3.up * 0.005f;
+        var puddle = SpillModel("SpillPuddle", t.id + "_Spill");
+        puddle.transform.position = (t.transform.position + side * (t.seatRadius * 0.75f)).With(y: floorY + 0.003f);
+        puddle.transform.rotation = Quaternion.Euler(0, Random.Range(0, 360f), 0);
+        puddle.transform.localScale *= Random.Range(0.8f, 1.2f);
         t.spill = puddle;
-        SpillDecor(t, puddle.transform.position);   // نقاط حوالين البقعة
         t.SetState(TableState.Spill);
         Ev("spill_detected", t.id, cmd, new J().S("object", "coffee cup").S("severity", "medium").N("conf", 0.87f).S("camera", "table_cam"));
         StartCoroutine(SpillFallback(t));
@@ -1239,20 +1289,34 @@ public partial class CafeSim : MonoBehaviour   // باقي الكلاس: CafeSim
                 break;
             case "deliver_order":
                 if (t && IsJourneyTable(t) && m.items != null && m.items.Length > 0 && !tableOrders.ContainsKey(t.id)) tableOrders[t.id] = m.items.ToList();
-                if (t && (m.remake || remakeTables.Contains(t.id))) { remakeTables.Remove(t.id); var w = PickStaff(m, StaffRole.Waiter); w.Enqueue(DeliverTask(w, t, true)); }
+                if (t && (m.remake || remakeTables.Contains(t.id))) { remakeTables.Remove(t.id); var w = PickStaff(m, StaffRole.Waiter); w.EnqueueUrgent(DeliverTask(w, t, true)); }
                 else if (t && (waitingOrder.ContainsKey(t.id) || preparing.Contains(t.id) || atPass.ContainsKey(t.id) || IsJourneyTable(t))) DeliverOrder(t, m.order_id, PickStaff(m, StaffRole.Waiter));
                 break;
             case "clean_table": if (t) { waitingClean.Remove(t.id); var c = PickStaff(m, StaffRole.Cleaner, StaffRole.Waiter); c.Enqueue(CleanTask(c, t)); } break;
-            case "clean_spill": if (t) { var c = PickStaff(m, StaffRole.Cleaner, StaffRole.Waiter); c.Enqueue(SpillTask(c, t)); } break;
+            case "clean_spill":
+                if (!string.IsNullOrEmpty(m.spill_id) && floorSpills.ContainsKey(m.spill_id)) CleanFloorSpill(floorSpills[m.spill_id], m);
+                else if (t && t.spill) { var c = PickStaff(m, StaffRole.Cleaner, StaffRole.Waiter); c.EnqueueUrgent(SpillTask(c, t)); }
+                else { var fs = NearestFloorSpill(t); if (fs != null) CleanFloorSpill(fs, m); }
+                break;
             case "collect_item": if (t) { waitingClean.Remove(t.id); var w = PickStaff(m, StaffRole.Waiter, StaffRole.Cashier); w.Enqueue(CollectTask(w, t)); } break;
-            case "answer_call": if (t) { var w = PickStaff(m, StaffRole.Waiter); w.Enqueue(VisitTable(w, t, 2f, null)); } break;
-            case "bring_bill": if (t) { var w = PickStaff(m, StaffRole.Waiter); w.Enqueue(VisitTable(w, t, 1.5f, "bill")); } break;
-            case "take_order": if (t) { var w = PickStaff(m, StaffRole.Waiter); w.Enqueue(TakeOrderTask(w, t, m.stay_min > 0 ? m.stay_min : m.minutes, m.task_id)); } break;
+            case "serve_water": if (t) { waterServed.Add(t.id); var w = PickStaff(m, StaffRole.Waiter); w.EnqueueUrgent(WaterTask(w, t, Mathf.Max(1, m.qty), t.guests.Count, m.command_id)); } break;
+            case "answer_call": if (t) { callPending.Remove(t.id); var w = PickStaff(m, StaffRole.Waiter); w.EnqueueUrgent(AnswerCallTask(w, t)); } break;
+            case "bring_bill": if (t) { var w = PickStaff(m, StaffRole.Waiter); w.EnqueueUrgent(VisitTable(w, t, 1.5f, "bill")); } break;
+            case "take_order": if (t) { var w = PickStaff(m, StaffRole.Waiter); w.EnqueueUrgent(TakeOrderTask(w, t, m.stay_min > 0 ? m.stay_min : m.minutes, m.task_id)); } break;
             case "remake_order": RemakeOrder(m, t); break;
             case "stop_duty": StopDuty(m); break;
-            case "talk_to_guest": if (t) { var w = PickStaff(m, StaffRole.Waiter); talking[t.id] = true; w.Enqueue(TalkTask(w, t, m)); } break;     // النادل بيوقف يحكي مع الزبون (الأسئلة بالداشبورد)
+            case "talk_to_guest": if (t) { var w = PickStaff(m, StaffRole.Waiter); talking[t.id] = true; w.EnqueueUrgent(TalkTask(w, t, m)); } break;     // النادل بيوقف يحكي مع الزبون (الأسئلة بالداشبورد)
             case "end_talk": if (t) talking.Remove(t.id); break;
             case "relocate_guest": case "move_guest": if (t) { var w = PickStaff(m, StaffRole.Waiter); w.Enqueue(RelocateTask(w, t, Table(m.to_table), m)); } break;
+            case "watch_notify": case "watch_alert": { var w = PickStaff(m, StaffRole.Waiter, StaffRole.Kitchen, StaffRole.Cashier); var sw = w ? w.GetComponentInChildren<SmartWatch>() : null; if (sw) sw.Ping(true); break; }
+            case "batch_prepare":   // نفس المشروب لكذا طاولة مرة وحدة (الباريستا بيعملهم سوا)
+                if (m.tables != null) foreach (var id in m.tables) { var bt = Table(id); if (bt && (waitingOrder.ContainsKey(bt.id) || IsJourneyTable(bt))) PrepareOrder(bt); }
+                break;
+            case "last_call": break;                                  // آخر طلب (الداشبورد بيعرضه)
+            case "closing_bill": if (t) { var w = PickStaff(m, StaffRole.Waiter); w.EnqueueUrgent(VisitTable(w, t, 1.5f, "bill")); } break;
+            case "closing_leave":
+                if (t && t.guests.Any(g => g && !g.leaving)) StartCoroutine(g0Leave(t, t.guests.Where(g => g && !g.leaving).ToList()));
+                break;
             case "help_bar": case "help_kitchen": { var w = PickStaff(m, StaffRole.Waiter); w.Enqueue(HelpAtPass(w, m)); break; }   // موظف الصالة بيساعد من عند الشباك (ما بيدخل)
             case "assist_door":
                 if (!string.IsNullOrEmpty(m.table)) reservedForWheelchair = m.table;
@@ -1331,7 +1395,7 @@ public partial class CafeSim : MonoBehaviour   // باقي الكلاس: CafeSim
         waitingOrder.Remove(t.id);
         if (!preparing.Contains(t.id) && !atPass.ContainsKey(t.id)) PrepareOrder(t);
         var w = who ? who : Staff(StaffRole.Waiter);
-        w.Enqueue(DeliverTask(w, t));
+        w.EnqueueUrgent(DeliverTask(w, t));
     }
 
     // موظف الصالة: يروح لكاونتر التسليم، يستنى الطلب يجهز، يحمله ويوصله للطاولة

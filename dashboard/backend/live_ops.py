@@ -45,10 +45,13 @@ def make_ops_router(judges, data, shift):
     @router.get("/api/live/kpis")
     def kpis():
         menu = {m["item_code"]: m for m in data.get_menu()}
-        orders = today_orders()
+        allo = today_orders()
+        water = [o for o in allo if o.get("source") == "table_open" and o["status"] == "approved"]   # the bottle at seating
+        orders = [o for o in allo if o.get("source") != "table_open"]                               # is not an order
         served = [o for o in orders if o["status"] == "approved"]
-        revenue = round(sum(o["total_jod"] for o in served), 2)
-        cost = round(sum(l["qty"] * (menu.get(l["item_code"], {}).get("cost_jod") or 0) for o in served for l in o["items"]), 2)
+        water_jod = round(sum(o["total_jod"] for o in water), 2)
+        revenue = round(sum(o["total_jod"] for o in served) + water_jod, 2)
+        cost = round(sum(l["qty"] * (menu.get(l["item_code"], {}).get("cost_jod") or 0) for o in served + water for l in o["items"]), 2)
         items = Counter()
         for o in served:
             for l in o["items"]:
@@ -65,7 +68,7 @@ def make_ops_router(judges, data, shift):
                        "delivered": prep["picked_up"]},
             "guests": {"now": guests_now, "today": ff["guests"], "groups_today": ff["groups"],
                        "tables_busy": sum(1 for t in tables if t.get("guests")), "tables": len(tables)},
-            "money": {"revenue_jod": revenue, "cost_jod": cost, "profit_jod": round(revenue - cost, 2),
+            "money": {"revenue_jod": revenue, "water_jod": water_jod, "water_bottles": sum(l["qty"] for o in water for l in o["items"]), "cost_jod": cost, "profit_jod": round(revenue - cost, 2),
                       "margin_pct": round(100 * (revenue - cost) / revenue, 1) if revenue else None,
                       "avg_ticket_jod": round(revenue / len(served), 2) if served else None},
             "top_items": [{"name": n, "qty": q} for n, q in items.most_common(6)],

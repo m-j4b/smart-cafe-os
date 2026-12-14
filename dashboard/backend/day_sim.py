@@ -14,6 +14,7 @@ guest orders when the panel's agent switch is on and API keys exist.
 Emergency scenarios can be started at any time; the day keeps running and reacts to what they change.
 """
 import asyncio
+import math
 import random
 from datetime import datetime
 
@@ -21,7 +22,12 @@ from . import behavior
 from .footfall import WEEKDAYS_AR, Calendar, Footfall, arrival_curve
 from .host import HOLD_BEFORE_MIN, NO_SHOW_GRACE_MIN, WAIT_GIVE_UP_MIN, Host
 
-OPEN_MIN, CLOSE_MIN, LAST_SEAT_MIN = 7 * 60, 23 * 60, 22 * 60 + 30
+OPEN_MIN, CLOSE_MIN, LAST_SEAT_MIN = 7 * 60, 23 * 60, 22 * 60
+LINK_CHECK = __import__('os').getenv('CAFE_LINK_CHECK', '1') == '1'
+LAST_ORDER_MIN = 22 * 60 + 15        # "last orders": the agent tells every table and the staff
+WIND_DOWN_MIN = 22 * 60 + 20         # tables still seated finish one by one before the doors close
+JOURNEY_RATE = 0.15                  # "try it yourself": the clock slows to near real time while a guest is on screen
+WATER_CODE = "water_still_std_cold"  # the bottle every table gets when it sits down (table-opening charge)
 BASE_SIM_MIN_PER_S = 2.0            # at 1x a full day lasts 8 real minutes
 TICK_S = 0.5
 SPEEDS = [1, 2, 5, 10, 20]
@@ -60,6 +66,7 @@ class DayEngine:
         self.host = Host()                   # reservations, waiting list (table pager), staff breaks
         self.pantry = None                   # app.py: real ingredient stock (pantry.py)
         self.recommend_blocked = lambda: set()   # app.py: items the menu must not suggest now
+        self.watches = None                  # app.py: staff smartwatches (watch.py)
         self._fc_cache = {}
         self.reset()
 
@@ -86,19 +93,27 @@ class DayEngine:
                       "walkouts": 0, "chased": 0, "second_rounds": 0, "wait_min": [],
                       "waiter_orders": 0, "nfc_orders": 0, "nfc_addons": 0, "remakes": 0, "waste_jod": 0.0,
                       "wrong_orders": 0, "comp_count": 0, "comp_jod": 0.0, "complaints": 0, "duties": {},
-                      "offer_sold": 0, "offer_jod": 0.0, "door_people": 0, "browsed_left": 0}
+                      "offer_sold": 0, "offer_jod": 0.0, "door_people": 0, "browsed_left": 0,
+                      "batched": 0, "batch_saved_min": 0.0, "water": 0, "water_jod": 0.0, "closing_exits": 0,
+                      "watch_reassigned": 0, "spills": 0}
         self.incidents = {}         # wrong orders the agent has to put right
         self.staff_busy = {}        # staff id -> (until_min, what): taking an order, a duty
         self.duties_last = {}       # duty kind -> sim minute it was last done
         self.last_delivery_min = None
         self.clearance = {}         # item_code -> end-of-day offer the agent put on
+        self.batches = []           # bar batches: same drink for several tables made together
+        self.water_served = set()   # tables that got their bottle this visit
+        self.closing_done = set()   # closing steps already taken (last call, wind-down)
+        if getattr(self, "spills", None):
+            self.spills.reset()
+        self.journey_live = None    # a judge is walking a guest through the café: real-time-ish clock
         self._last_push = 0.0
         self._task = None
 
     def status(self):
         span = CLOSE_MIN - OPEN_MIN
         return {"type": "day_status", "status": self.status_, "clock": hhmm(self.clock), "mode": self.mode,
-                "speed": self.speed, "speeds": SPEEDS, "progress": round(100 * (self.clock - OPEN_MIN) / span, 1),
+                "speed": self.speed, "speeds": SPEEDS, "journey_live": bool(self.journey_live), "progress": round(100 * (self.clock - OPEN_MIN) / span, 1),
                 "command_id": self.cmd_id, "parties": len(self.parties), "stats": dict(self.stats),
                 "open": hhmm(OPEN_MIN), "close": hhmm(CLOSE_MIN), "ts": datetime.now().isoformat(timespec="seconds"),
                 **self.day_info(with_curve=False)}
@@ -210,7 +225,8 @@ class DayEngine:
                 await asyncio.sleep(TICK_S)
                 if self.status_ != "running":
                     continue
-                target = min(self.clock + TICK_S * BASE_SIM_MIN_PER_S * self.speed, CLOSE_MIN)
+                rate = self.speed * (JOURNEY_RATE if self.journey_live else 1)
+                target = min(self.clock + TICK_S * BASE_SIM_MIN_PER_S * rate, CLOSE_MIN)
                 minute = int(self.clock)
                 while minute < int(target):
                     minute += 1
@@ -330,13 +346,20 @@ class DayEngine:
             await self._party_lifecycle(m)
         await self._host_world(m)
         await self._manage(m)
+        await self._closing(m)
+        await self._watch_check(m)
+        if self.running and LINK_CHECK:
+            await self._link_check(m)
+        if getattr(self, "spills", None):
+            await self.spills.tick(m)
         if self.shift:
             self.shift.on_minute(m)
         if m % 5 == 0:                       # the number above each 3D staff member (Unity) + the dashboard
             await self.to_unity({"type": "staff_stats", "command_id": self.cmd_id, "clock": hhmm(m),
                                  "staff": [{"id": b["id"], "label": b["head_ar"], "head": b["head"]} for b in self.host.board()]})
         if m % 60 == 0:
-            await self.to_unity({"type": "day_clock", "command_id": self.cmd_id, "clock": hhmm(m), "speed": self.speed})
+            await self.to_unity({"type": "day_clock", "command_id": self.cmd_id, "clock": hhmm(m), "speed": self.speed,
+                                 "rate": round(self.speed * (JOURNEY_RATE if self.journey_live else 1), 3)})
 
     # ---------------- helpers ----------------
     def ev(self, event, table=None, **payload):
@@ -356,7 +379,7 @@ class DayEngine:
     async def agent(self, title, lines, kind="info", table=None, action=None, **action_data):
         """One decision of the café agent: shown on the panel, and sent to Unity for the 3D staff."""
         await self.react(self.cmd_id, "agent_action", table, f"🤖 {title}", lines, kind, "agent", ("audit",),
-                         {"clock": hhmm(self.clock)})
+                         {"clock": hhmm(self.clock), "tool": action, "staff_id": action_data.get("staff_id") or action_data.get("staff")})
         if self.decisions:
             risk = "medium" if action in RISKY_ACTIONS or kind == "warn" else "low"
             self.decisions.record("day", "action", title, [{"tool": action or "observe", "ok": True,
@@ -371,6 +394,10 @@ class DayEngine:
 
     def tables(self):
         return {t["table_id"]: t for t in self.data.get_tables()}
+
+    def journey_tables(self):
+        """Tables where a judge's guest ("try it yourself") sits: nothing but the guest's own leave empties them."""
+        return {t for t, p in self.parties.items() if p.get("journey")}
 
     def free_table(self, size=1, accessible=False, tables=None):
         tables = tables or self.tables()
@@ -476,6 +503,11 @@ class DayEngine:
     async def _close_cafe(self):
         for table in list(self.parties):
             await self._leave(table, closing=True)
+        if getattr(self, "close_books", None):          # the agent closes the day's books (ledger.py) before stock resets
+            try:
+                self.close_books()
+            except Exception:
+                pass
         self.calendar.close_day()
         self.end_clearance()
         for tid, t in self.tables().items():     # closing round: staff wipe every empty table before going home
@@ -726,7 +758,12 @@ class DayEngine:
             reason = self.rng.choice(["water", "help", "question", "order"])
             self.ev("call_staff", table, reason=reason, camera="table_cam", gesture="raised_hand")
 
+    async def _water_later(self, table, guests):
+        if table in self.parties:
+            self.serve_water(table, guests)
+
     async def _leave(self, table, closing=False):
+        self.water_served.discard(table)
         p = self.parties.pop(table, None)
         if not p:
             return
@@ -739,6 +776,135 @@ class DayEngine:
     async def _forgot(self, table, obj):
         self.ev("item_left_behind", table, object=obj, conf=round(self.rng.uniform(0.7, 0.93), 2), camera="table_cam")
 
+    # ---------------- water at seating, closing time, watches ----------------
+    def serve_water(self, table, guests, staff=None, from_unity=False):
+        """Like real cafés in Jordan: a bottle of water lands on the table as soon as people sit (one per 3 guests),
+        and goes on the bill as the table-opening charge. Stock comes from the pantry like any item."""
+        if table in self.water_served or not self.running:
+            return None
+        menu = {x["item_code"]: x for x in self.data.get_menu()}
+        w = menu.get(WATER_CODE)
+        if not w or (w.get("stock_qty") or 0) <= 0:
+            return None
+        qty = max(1, math.ceil(int(guests or 1) / 3))
+        qty = min(qty, int(w.get("stock_qty") or qty))
+        try:
+            res = self.data.create_order(table, [{"item_code": WATER_CODE, "qty": qty, "auto": "فتح طاولة"}], 0.0,
+                                         None, None, "عبوة مي عند الجلوس", "table_open", "", [])
+            oid = res["order"]["order_id"]
+            if res["order"]["status"] == "approved":
+                self.data.set_prep_status(oid, "picked_up")
+        except Exception:
+            return None
+        self.water_served.add(table)
+        who = staff or self.pick_hall()
+        price = float(w.get("price_jod") or 0) * qty
+        self.stats["water"] += qty
+        self.stats["water_jod"] = round(self.stats["water_jod"] + price, 2)
+        if not from_unity:
+            self.spawn(self.agent(f"مي لطاولة {table}", [f"💧 {who or 'النادل'} نزّل {qty} عبوة مي أول ما قعدوا",
+                                                         f"🧾 انضافت عالفاتورة كفتح طاولة ({price:.2f} د.أ)"], "info", table,
+                                  "serve_water", staff_id=who, qty=qty, item_code="water_bottle", order_id=oid))
+        return oid
+
+    async def _closing(self, m):
+        """Last orders, then the tables leave one by one (bill first), not everybody at 23:00 sharp."""
+        if m >= LAST_ORDER_MIN and "last_call" not in self.closing_done:
+            self.closing_done.add("last_call")
+            busy = [t for t in self.parties]
+            await self.agent("آخر طلب 🔔", [f"🕥 {hhmm(LAST_ORDER_MIN)}: الوكيل بلّغ الموظفين والطاولات ({len(busy)} طاولة مشغولة)",
+                                          "☕ البار بيقبل آخر طلبات لحد 22:30، بعدها بنبلّش نسكّر بهدوء"], "warn", None, "last_call",
+                             tables=busy)
+            if self.watches:
+                for sid in ("C", "H1", "H2", "H3", "K1", "K2"):
+                    self.watches.notify(sid, "آخر طلب: بلّغوا الطاولات، البار لحد 22:30", "🔔 آخر طلب", urgent=True)
+        if m >= WIND_DOWN_MIN and "wind_down" not in self.closing_done:
+            self.closing_done.add("wind_down")
+            tables = list(self.parties)
+            self.rng.shuffle(tables)
+            span = max(5, CLOSE_MIN - 4 - m)
+            plan = []
+            for i, table in enumerate(tables):            # spread the exits over the last half hour
+                at = m + 2 + span * (i + self.rng.uniform(0.2, 0.9)) / max(1, len(tables))
+                at = min(at, CLOSE_MIN - 2)
+                p = self.parties.get(table) or {}
+                if p.get("leave_at") is not None and p["leave_at"] <= at:
+                    continue                               # they were leaving earlier anyway
+                plan.append((at, table))
+                self.later(max(1, int(at - m) - 3), self._closing_bill, table)
+                self.later(max(2, int(at - m)), self._closing_leave, table)
+            if plan:
+                await self.agent("الإغلاق التدريجي", [f"🌙 {len(plan)} طاولة بيطلعوا واحد ورا الثاني لحد {hhmm(CLOSE_MIN - 2)}",
+                                                     "🧾 الفاتورة بتوصل لكل طاولة قبل ما يطلعوا بدقايق",
+                                                     "🧹 الطاولة بتتنظف أول ما تفضى، عشان نسكّر نظيف"], "info", None, None)
+
+    async def _closing_bill(self, table):
+        if table in self.parties:
+            who = self.pick_hall()
+            await self.agent(f"فاتورة الإغلاق {table}", [f"🧾 {who or 'النادل'} جاب الفاتورة لطاولة {table}"], "info", table,
+                             "closing_bill", staff_id=who)
+
+    async def _closing_leave(self, table):
+        p = self.parties.get(table)
+        if not p:
+            return
+        self.stats["closing_exits"] += 1
+        if p.get("own"):
+            await self._leave(table, closing=True)
+        else:                                              # Unity plays the walk out; it reports guest_left itself
+            await self.to_unity({"type": "agent_action", "action": "closing_leave", "table": table, "reason": "closing",
+                                 "command_id": self.cmd_id, "clock": hhmm(self.clock)})
+
+    async def _link_check(self, m):
+        """Cameras, tables and orders must tell one story. The agent checks every minute and fixes what does not fit:
+        an order on a table nobody is seen at, guests seated a while with nothing ordered."""
+        tables = self.tables()
+        for o in (self.data.get_orders() if self.vision_live() else []):    # only the cameras can say "nobody there"
+            info = self.orders.get(o["order_id"]) or {}
+            if o.get("source") == "table_open" or m - info.get("seen", m) > 2:
+                continue
+            t = tables.get(o["table_id"])
+            if t and t["state"] in ("Clean", "Needs Cleaning") and o["table_id"] not in self.parties:
+                tid = o["table_id"]
+                try:
+                    self.data.set_table_state(tid, "Occupied", by="order (agent)")
+                except Exception:
+                    continue
+                self.on_seated(tid, {"guests": 1}, "order")
+                await self.agent(f"{tid}: طلب على طاولة شكلها فاضية", [
+                    f"🧾 وصل طلب {o['order_id']} من {tid} والكاميرا ما كانت شايفة حدا هناك",
+                    "🔵 الوكيل اعتبر الطاولة مشغولة (الطلب دليل) وطلب من الكاميرا تتأكد بالدور الجاي"], "info", tid, None)
+        for tid, p in list(self.parties.items()):
+            if p.get("link_nudged") or p.get("order_id") or m - p.get("seated", m) < 7 \
+                    or (p.get("persona") or {}).get("journey"):
+                continue
+            if any(o["table_id"] == tid and o.get("source") != "table_open" for o in self.data.get_orders(tid, True)
+                   if o["order_id"] not in getattr(self.desk, "closed_orders", set())):
+                continue
+            p["link_nudged"] = True
+            sid = self.pick_hall(tid)
+            await self.agent(f"{tid}: قاعدين من {m - p['seated']:.0f} د وما طلبوا", [
+                "📷 الكاميرا شايفة زباين على الطاولة، وما في ولا طلب عالنظام",
+                f"🧑‍🍳 الوكيل بعت {sid or 'نادل'} يسأل إذا بدهم يطلبوا أو بحتاجوا مساعدة بالمنيو"],
+                "info", tid, "take_order", staff_id=sid, stay_min=1.5)
+
+    async def _watch_check(self, m):
+        """An urgent card nobody looked at for 3 minutes: the agent sends someone else (no blame, just service)."""
+        if not self.watches or m % 1:
+            return
+        for c in self.watches.unseen_for(3):
+            if c.get("escalated") or not c.get("urgent") or c["staff_id"] not in ("H1", "H2", "H3"):
+                continue
+            c["escalated"] = True
+            other = next((s for s in ("H1", "H2", "H3") if s != c["staff_id"] and not self.staff_busy.get(s)), None)
+            if not other:
+                continue
+            self.stats["watch_reassigned"] += 1
+            await self.agent(f"إعادة توجيه: {c['title']}", [f"⌚ {c['staff_id']} ما شاف التنبيه من 3 دقايق",
+                                                          f"↪️ الوكيل بعت {other} بداله ({c.get('table') or ''})"], "warn",
+                             c.get("table"), c["action"] if c["action"] != "watch_notify" else None, staff_id=other,
+                             note_ar=f"بدل {c['staff_id']}: {c['text']}")
+
     # ---------------- agent management (both modes) ----------------
     def on_seated(self, table, persona, source):
         """A party sat down through any path (scenario, Unity CV event): the day adopts it."""
@@ -750,6 +916,9 @@ class DayEngine:
                                  "wheelchair_accessible" in ((persona or {}).get("needs") or []))
         if fresh_party and self.pantry:          # guests who sat down: what the agent learns use-per-guest from
             self.pantry.add_guests(int((persona or {}).get("guests") or 1))
+        if fresh_party:
+            self.water_served.discard(table)     # a new visit at this table: a new bottle
+            self.later(1, self._water_later, table, int((persona or {}).get("guests") or 1))
         for r in self.host.reservations.values():          # the booked guests sat at their held table
             if r["status"] == "holding" and r["table"] == table:
                 r["status"], r["arrived_min"] = "seated", r["arrived_min"] or self.clock
@@ -774,6 +943,7 @@ class DayEngine:
     def on_left(self, table):
         if self.running:
             self.parties.pop(table, None)
+            self.water_served.discard(table)
 
     def on_alert(self, alert):
         """A staff card was opened (guest page, camera event or scenario): the agent sends someone.
@@ -807,13 +977,19 @@ class DayEngine:
                 "need": "يلبي احتياج"}[kind]
         where = alert.get("table_id") or "الباب"
         who = self.pick_hall()
+        alert["staff_id"] = who                       # the guest's phone shows who is coming
+        alert["eta_min"] = delay
         if kind in ("call_staff", "bill_requested"):
             self.host.credit(who, "calls" if kind == "call_staff" else "bills", alert.get("table_id"))
         self.spawn(self.agent(f"{alert['kind_ar']} · {where}", [f"🧑‍🍳 الوكيل أرسل موظفاً {what} ({where})"],
                               "info", alert.get("table_id"), action, alert_id=alert["alert_id"], staff_id=who))
 
     def _schedule_prep(self, o, info, m):
-        """Queue the order at its stations: it starts when a barista / cook is free, items take random times."""
+        """The agent plans the bar and the kitchen like a shift manager:
+        * items from the display/fridge (water, cookie, cake slice) skip the queue: the counter hands them out;
+        * the same drink already waiting for another table joins that batch (2 cappuccinos made together:
+          each extra cup costs ~half a minute, not a full make);
+        * the rest queues at its station; a busy station gets helpers (brain objective kitchen)."""
         self.helpers = [h for h in self.helpers if h[1] > m]
         for st, base in (("bar", 1), ("kitchen", 1)):
             want = base + sum(1 for h in self.helpers if h[0] == st)
@@ -823,8 +999,31 @@ class DayEngine:
             while len(w) > want:
                 w.remove(min(w))
         menu = {x["item_code"]: x for x in self.data.get_menu()}
+        table = o["table_id"]
+        self.batches = [b for b in self.batches if b["end"] > m - 1]
+        quick, joined, rest = [], [], []
+        for it in o["items"]:
+            mm = menu.get(it["item_code"]) or {}
+            if int(mm.get("prep_max") or 9) <= 1 and not it.get("mods"):
+                quick.append(it)
+                continue
+            st = behavior.station(mm)
+            b = next((b for b in self.batches if b["code"] == it["item_code"] and b["station"] == st
+                      and b["start"] >= m - 0.3 and b["n"] + int(it["qty"]) <= 4 and table not in b["tables"]), None)
+            if b and st == "bar":
+                add = int(it["qty"]) * self.rng.uniform(0.35, 0.6)
+                saved = max(0.0, behavior.item_prep(self.rng, mm) * int(it["qty"]) - add)
+                w = self.stations[st]
+                if b["k"] < len(w):
+                    w[b["k"]] += add
+                b["end"] += add
+                b["n"] += int(it["qty"])
+                b["tables"].add(table)
+                joined.append((it, b, saved, mm))
+            else:
+                rest.append(it)
         failed = []
-        work = behavior.order_work(self.rng, menu, o["items"], failed) or {"bar": 2.0}
+        work = behavior.order_work(self.rng, menu, rest, failed) if rest else {}
         for code in failed:                    # thrown away and made again: ingredients used, nothing sold
             self.stats["remakes"] += 1
             if self.pantry:
@@ -833,9 +1032,9 @@ class DayEngine:
                     self.stats["waste_jod"] = round(self.stats["waste_jod"] + c, 3)
                 except Exception:
                     pass
-        start, ready = None, m + 1
+        start, ready = None, m + (self.rng.uniform(0.8, 1.6) if quick else 0.5)
         per_station = {}
-        for it in o["items"]:
+        for it in rest:
             mm = menu.get(it["item_code"])
             if mm:
                 per_station[behavior.station(mm)] = per_station.get(behavior.station(mm), 0) + int(it.get("qty") or 1)
@@ -850,8 +1049,51 @@ class DayEngine:
             w[k] = s0 + minutes
             ready = max(ready, w[k])
             start = s0 if start is None else min(start, s0)
+            for it in rest:                    # open a batch other tables can join while it has not started
+                mm = menu.get(it["item_code"]) or {}
+                if behavior.station(mm) == st and st == "bar":
+                    self.batches.append({"code": it["item_code"], "station": st, "start": s0, "end": w[k], "k": k,
+                                         "n": int(it["qty"]), "tables": {table}, "name": mm.get("name_ar") or it["item_code"]})
+        for it, b, saved, mm in joined:
+            ready = max(ready, b["end"])
+            start = min(start, b["start"]) if start is not None else b["start"]
+            self.stats["batched"] += 1
+            self.stats["batch_saved_min"] = round(self.stats["batch_saved_min"] + saved, 1)
+            others = sorted(b["tables"] - {table})
+            self.spawn(self.agent(f"تجميع تحضير: {b['n']}× {b['name']}", [
+                f"⚡ {mm.get('name_ar') or it['item_code']} لـ{table} انضم لدفعة {', '.join(others)} بنفس الوقت",
+                f"⏱️ وفّر ~{saved:.0f} دقيقة على {table} بدل ما يستنى دوره",
+                "🧠 قرار الوكيل: نفس المشروب لأكثر من طاولة = دفعة وحدة"], "info", table, "batch_prepare",
+                staff_id="K1", item_code=it["item_code"], tables=sorted(b["tables"]), qty=b["n"],
+                items_ar=f"{b['n']}× {b['name']} ({'، '.join(sorted(b['tables']))})"))
+        if start is None:
+            start = m + 0.3
         info.update(start=start, ready_at=ready + 0.5, deliver_at=ready + self.rng.uniform(0.8, 3.0),
-                    queue_min=round(start - m, 1))
+                    queue_min=round(start - m, 1), batched=bool(joined), quick=bool(quick) and not rest and not joined)
+
+    def eta_for(self, order_id):
+        """What the guest's pager says: the agent's own plan for this order (sim minutes until it is ready)."""
+        if not self.running:
+            return None
+        info = self.orders.get(order_id)
+        if not info or not info.get("ready_at"):
+            return None
+        return max(1, math.ceil(info["ready_at"] - self.clock))
+
+    def eta_preview(self, items):
+        """Before the order is planned: the queue at its stations now + its own work (middle of the ranges)."""
+        if not self.running:
+            return None
+        menu = {x["item_code"]: x for x in self.data.get_menu()}
+        need = {}
+        for it in items:
+            mm = menu.get(it["item_code"]) or {}
+            st = behavior.station(mm)
+            mid = (int(mm.get("prep_min") or 2) + int(mm.get("prep_max") or 4)) / 2
+            need[st] = need.get(st, 0) + mid * (1 if st not in need else 0.6) * int(it.get("qty") or 1)
+        if not need:
+            return None
+        return max(1, math.ceil(max(max(0.0, min(self.stations[st]) - self.clock) + v for st, v in need.items()) + 0.5))
 
     def kitchen_load(self):
         """What the agent sees at the bar and the kitchen: queue length in minutes and orders waiting."""
@@ -881,6 +1123,8 @@ class DayEngine:
         for o in self.data.get_orders():
             if o["created_at"] < (self.started_real or ""):
                 continue                 # orders from before the day started are left to the staff
+            if o.get("source") == "table_open":
+                continue                 # the water bottle: served by the hall staff at seating, no bar queue
             info = self.orders.setdefault(o["order_id"], {"seen": m, "approved": None, "stage": o.get("prep_status"),
                                                            "work": max(2, min(12, (o.get("eta_min") or 4))),
                                                            "reminded": False, "counted": False})
@@ -920,8 +1164,16 @@ class DayEngine:
             try:
                 if stage == "new" and m >= info["start"]:
                     self.data.set_prep_status(o["order_id"], "preparing")
-                    await self.to_unity({"type": "agent_action", "action": "prepare_order", "table": o["table_id"],
-                                         "order_id": o["order_id"], "command_id": self.cmd_id, "clock": hhmm(m)})
+                    menu_ = {x["item_code"]: x for x in self.data.get_menu()}
+                    for st_ in sorted({behavior.station(menu_.get(l["item_code"], {})) for l in o.get("items", [])}):
+                        lines_ = [l for l in o.get("items", []) if behavior.station(menu_.get(l["item_code"], {})) == st_]
+                        items_ar = "، ".join(f"{l['qty']}× {l.get('name_ar') or l['item_code']}"
+                                             + (f" ({l['mods_ar']})" if l.get("mods_ar") else "") for l in lines_)
+                        await self.to_unity({"type": "agent_action", "action": "prepare_order", "table": o["table_id"],
+                                             "order_id": o["order_id"], "station": st_, "staff_id": "K1" if st_ == "bar" else "K2",
+                                             "items_ar": items_ar, "command_id": self.cmd_id, "clock": hhmm(m)})
+                elif stage == "preparing" and info["ready_at"] - m <= 1.5 and m < info["ready_at"]:
+                    self.data.set_prep_status(o["order_id"], "almost_ready")      # the guest's pager: "almost ready"
                 elif stage in ("preparing", "almost_ready") and m >= info["ready_at"]:
                     self.data.set_prep_status(o["order_id"], "ready")
                 elif stage == "ready" and m >= info["deliver_at"]:

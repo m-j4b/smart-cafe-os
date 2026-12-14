@@ -32,6 +32,10 @@ from .footfall import arrival_curve, WEEKDAYS_AR
 
 DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 BOOK_PATH = Path(os.getenv("CAFE_INVENTORY_XLSX", DATA_DIR / "cafe_inventory.xlsx"))
+# share of milk drinks made with each alternative (first guess, the real choices teach the agent after)
+MOD_SHARE = {"milk_skimmed": 0.06, "milk_lactose_free": 0.04, "oat_milk": 0.08, "almond_milk": 0.05, "soy_milk": 0.03,
+             "coconut_milk": 0.02}
+MOD_PER_GUEST = {"caramel_sauce": 0.002, "ice_cream_vanilla": 0.004}
 STATE_PATH = Path(os.getenv("CAFE_STOCK_STATE", DATA_DIR / "stock_state.json"))
 OPEN_MIN, CLOSE_MIN = 7 * 60, 23 * 60
 OPEN_H = (CLOSE_MIN - OPEN_MIN) / 60
@@ -127,6 +131,13 @@ class Pantry:
                 for ing, q in self.recipes.get(it["item_code"], []):
                     use[ing] += q * it["qty"]
             guests += g
+        milk = use.get("milk_full_fat", 0.0)          # what guests pick on the menu instead of full-fat milk
+        for code, share in MOD_SHARE.items():
+            if code in self.ing:
+                use[code] += milk * share
+        for code, per in MOD_PER_GUEST.items():
+            if code in self.ing:
+                use[code] += per * guests
         return {k: v / guests for k, v in use.items()}
 
     def reset(self, start=None, save=True):
@@ -484,7 +495,9 @@ class Pantry:
         """An order was approved: take its ingredients, oldest batch first."""
         with self.lock:
             for it in items:
-                for ing, q in self.recipes.get(it["item_code"], []):
+                for ing, q in (it.get("recipe") or self.recipes.get(it["item_code"], [])):
+                    if ing not in self.ing:
+                        continue
                     need = q * int(it["qty"])
                     self._take(ing, need)
                     self.used_today[ing] += need

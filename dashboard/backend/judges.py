@@ -64,9 +64,10 @@ class Hub:
         self.dash: set[WebSocket] = set()
         self.pending: dict[str, dict] = {}       # command id -> command, until Unity acks
         self.commands: dict[str, dict] = {}      # last commands, so events can find their scenario
-        self.reactions = deque(maxlen=60)
+        self.reactions = deque(maxlen=200)
         self.reservations: dict[str, str] = {}   # command id -> table the agent reserved (wheelchair at the door)
         self._ids = itertools.count(1)
+        self.taps = []                           # see every message to the 3D café (staff watches)
 
     def next_id(self):
         return f"cmd-{datetime.now():%H%M%S}-{next(self._ids)}"
@@ -88,7 +89,12 @@ class Hub:
         await self._send(self.dash, msg)
 
     async def to_unity(self, msg: dict):
-        await self._send(self.unity, msg)
+        for fn in self.taps:
+            try:
+                fn(msg)
+            except Exception:
+                pass
+        await self._send(self.unity, {k: v for k, v in msg.items() if k != "silent_watch"})
 
 
 NEEDS_TABLE = {"spill_detected", "spill_cleaned", "table_cleaned", "guest_left", "item_left_behind", "guest_seated", "order_placed",
@@ -236,6 +242,32 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
             if day.running:
                 day.waitlist_join(int(p.get("guests") or 2), p.get("needs") or [], p.get("group_id"), source)
             return {"ok": True}
+        if ev.event == "water_served":                   # Unity put the bottle down itself: bill + stock, once per visit
+            t_ = (ev.table or "").upper()
+            if day.running and t_ and t_ not in day.water_served:
+                day.serve_water(t_, int(p.get("guests") or 1), p.get("staff_id"), from_unity=True)
+            return {"ok": True}
+        if ev.event == "call_answered":                  # the 3D waiter reached the table: close the guest's call
+            t_ = (ev.table or "").upper()
+            for a_ in list(desk.alerts.values()) if desk else []:
+                if a_["status"] == "open" and a_["kind"] == "call_staff" and a_["table_id"] == t_:
+                    try:
+                        desk.done(a_["alert_id"], by=f"{p.get('staff_id') or 'staff'} (Unity)")
+                    except Exception:
+                        pass
+            return {"ok": True}
+        sp = getattr(day, "spills", None)
+        if sp is not None and ev.event in ("spill_detected", "spill_cleaned", "task_started") and not ev.table \
+                and p.get("spill_id"):                   # Unity: a puddle on the floor (aisle, counter, entrance)
+            if not day.running:
+                return {"ok": True}
+            if ev.event == "spill_detected":
+                await sp.floor(p, by="camera")
+            elif ev.event == "task_started" and p.get("action") == "clean_spill":
+                await sp.started(p.get("spill_id"), p.get("staff_id"))
+            elif ev.event == "spill_cleaned":
+                await sp.cleaned_id(p.get("spill_id"), p.get("staff_id"))
+            return {"ok": True}
         if ev.event == "waitlist_left":
             w = day.host.by_group(p.get("group_id"))
             if w:
@@ -252,11 +284,14 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
             if ev.event == "spill_detected":
                 t = data.set_table_state(table, "Spill Alert", by=source)
                 return await react(ev.command_id, ev.event, table, f"انسكاب على {table}", [
-                    f"📷 الكاميرا رصدت انسكاب ({p.get('object', 'drink')}, ثقة {round(float(p.get('conf', 0.8)) * 100)}%)",
-                    f"🔴 الطاولة {table} ← {STATE_AR['Spill Alert']} · LED {t['led'].get('color', 'red')} يومض",
-                    "🧹 أُرسل تنبيه لعامل التنظيف · زر «Mark clean» في لوحة التحكم يعيدها نظيفة"],
+                    "📷 الكاميرا رصدت انسكاب",
+                    f"🔴 الطاولة {table} ← {STATE_AR['Spill Alert']} · لمبتها صارت حمرا",
+                    "🧠 الوكيل بيقرر هلأ مين يروح ومتى"],
                     "alert", source, ("tables", "audit"))
             if ev.event == "spill_cleaned":
+                if getattr(day, "spills", None) and day.spills.active(table):
+                    await day.spills.cleaned(table, by="staff")
+                    return {"ok": True, "table": table}
                 data.set_table_state(table, "Clean", by=source)
                 return await react(ev.command_id, ev.event, table, f"تنظيف {table}",
                                    [f"🟢 الطاولة {table} ← {STATE_AR['Clean']}"], "ok", source, ("tables", "audit"))
@@ -557,13 +592,29 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
     async def on_vision_table(table, old, new, guests, info):
         if new == "Occupied":
             day.on_seated(table, {"guests": guests}, "camera")
-            lines = [f"📷 الكاميرا شافت {guests} زبون على {table} (ثقة {round(float(info.get('conf', 0)) * 100)}%)",
-                     f"🔵 الطاولة ← {STATE_AR['Occupied']}"]
+            open_tab = [o for o in data.get_orders(table) if o.get("source") != "table_open"]
+            lines = [f"📷 الكاميرا شافت {guests} زبون على {table}", f"🔵 الطاولة ← {STATE_AR['Occupied']}"] + \
+                ([f"🧾 مربوطة بطلب {open_tab[0]['order_id']} المفتوح"] if open_tab else ["🧾 لسا ما في طلب: الوكيل بيتابع"])
         elif new == "Needs Cleaning":
+            unpaid = 0.0
+            p = day.parties.get(table) or {}
+            if desk and not p.get("bill_done"):
+                try:
+                    unpaid = float(desk.tab(table)["total_jod"] or 0)
+                except Exception:
+                    unpaid = 0.0
             day.on_left(table)
             if desk:
                 desk.close_table(table)
             lines = ["📷 الكاميرا: الزبائن غادروا والطاولة فاضية", f"🟠 الطاولة ← {STATE_AR['Needs Cleaning']}"]
+            if unpaid > 0 and day.running:
+                sid = day.pick_hall(table)
+                await day.agent(f"{table}: طلعوا والفاتورة مفتوحة", [
+                    f"📷 الكاميرا شافتهم طالعين و🧾 فاتورة {unpaid:.2f} د.أ ما انسكّرت",
+                    f"🧑‍🍳 الوكيل طلب من {sid or 'الكاشير'} يتأكد عند الكاشير إذا دفعوا هناك"], "warn", table,
+                    "check_bill", staff_id=sid, amount_jod=round(unpaid, 2))
+        elif new == "Spill Alert":
+            lines = ["📷 الكاميرا شافت بقعة انسكاب", f"🔴 الطاولة ← {STATE_AR['Spill Alert']}", "🧠 الوكيل بيبعت موظف هلأ"]
         else:
             lines = ["📷 الكاميرا شافت موظف ينظّف الطاولة", f"🟢 الطاولة ← {STATE_AR.get(new, new)}"]
         safe_log("VISION_TABLE", table_id=table, old=old, new=new, guests=guests, **info)
@@ -655,7 +706,7 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
             tid = str(u.get("table") or "").upper()
             want = U_STATE.get(str(u.get("state") or "").lower())
             t = cur.get(tid)
-            if not t or not want or (covers and covers(tid)):
+            if not t or not want or (covers and covers(tid)) or tid in day.journey_tables():
                 continue
             guests = int(u.get("guests") or 0)
             try:

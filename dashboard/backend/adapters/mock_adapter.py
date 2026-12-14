@@ -27,6 +27,8 @@ class MockAdapter(DataAdapter):
         with open(mock_path, encoding="utf-8") as f:
             self._seed = json.load(f)
         self._menu, self._schema = load_menu(menu_path)
+        self.price_line = None               # modifiers.Modifiers.price_line, set by the app
+        self.eta_hook = None                 # day_sim: ETA from the agent's plan of the stations
         self.menu_path = Path(menu_path)
         try:
             self._modifiers = load_modifiers(menu_path)
@@ -189,6 +191,13 @@ class MockAdapter(DataAdapter):
             return 0 if o.get("prep_status") in ("ready", "picked_up") else None
         if o.get("prep_status") == "almost_ready":
             return 1
+        if self.eta_hook and o["status"] == "approved":       # the agent's own plan of the bar and kitchen
+            try:
+                e = self.eta_hook(o)
+                if e is not None:
+                    return e
+            except Exception:
+                pass
         ahead = [x for x in self.orders.values()
                  if x is not o and x["status"] == "approved" and x.get("prep_status") in ("new", "preparing")
                  and x["created_at"] < o["created_at"]]
@@ -300,7 +309,14 @@ class MockAdapter(DataAdapter):
                 raise ValueError(f"Unknown item_code {code}")
             if not 1 <= qty <= 50:
                 raise ValueError(f"Invalid qty {qty} for {code}")
-            clean.append({"item_code": code, "qty": qty})
+            line = {"item_code": code, "qty": qty}
+            if self.price_line and it.get("mods") is not None:
+                pl = self.price_line(menu[code], it.get("mods") or [])     # server prices every choice itself
+                line.update(mods=pl["mods"], mods_ar=pl["mods_ar"], unit_price=pl["unit_price"],
+                            allergens=pl["allergens"], recipe=pl["recipe"], prep_extra=pl["prep_extra"])
+            if it.get("auto"):
+                line["auto"] = str(it["auto"])[:30]
+            clean.append(line)
         if not 0 <= float(discount_pct or 0) < 1:
             raise ValueError("discount_pct must be between 0 and 1")
         with self._lock:
@@ -320,7 +336,8 @@ class MockAdapter(DataAdapter):
                      "pickup_no": self._pickup, "prep_status": "new", "prep_updated_at": now,
                      "prep_history": {"new": now}, "token": secrets.token_urlsafe(12)}
             self.orders[order["order_id"]] = order
-            t["active_order_id"] = order["order_id"]
+            if source != "table_open":           # the water bottle is on the bill, not the table's order
+                t["active_order_id"] = order["order_id"]
             self._log("ORDER_CREATED", order_id=order["order_id"], table_id=table_id, source=source,
                       pickup_no=order["pickup_no"])
             triggers, approval = self._route_order(order)
@@ -419,7 +436,14 @@ class MockAdapter(DataAdapter):
                 continue                                   # qty 0 = remove the line
             if not 1 <= qty <= 50:
                 raise ValueError(f"Invalid qty {qty} for {code}")
-            clean.append({"item_code": code, "qty": qty})
+            line = {"item_code": code, "qty": qty}
+            if self.price_line and it.get("mods") is not None:
+                pl = self.price_line(menu[code], it.get("mods") or [])     # server prices every choice itself
+                line.update(mods=pl["mods"], mods_ar=pl["mods_ar"], unit_price=pl["unit_price"],
+                            allergens=pl["allergens"], recipe=pl["recipe"], prep_extra=pl["prep_extra"])
+            if it.get("auto"):
+                line["auto"] = str(it["auto"])[:30]
+            clean.append(line)
         if not clean:
             raise ValueError("The order would be empty: reject it instead")
         if discount_pct is not None and not 0 <= float(discount_pct) < 1:

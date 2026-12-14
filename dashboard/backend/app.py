@@ -4,6 +4,7 @@ Run from the dashboard folder:
     uvicorn backend.app:app --port 8000
 Then open http://127.0.0.1:8000
 """
+from datetime import date, timedelta  # noqa: E402
 import asyncio
 import base64
 import os
@@ -46,6 +47,10 @@ decisions = DecisionLog(Path(__file__).resolve().parents[1] / "data" / "decision
 procurement = Procurement(data, decisions)               # purchase-order drafts -> manager -> supplier
 pantry = Pantry(data)                                    # real stock: ingredients, recipes, suppliers (cafe_inventory.xlsx)
 procurement.pantry = pantry
+from .modifiers import Modifiers, PREFS as MOD_PREFS
+modifiers = Modifiers(data, pantry)                      # size, milk, extras, "without ..." on the digital menu
+if hasattr(data, "price_line"):
+    data.price_line = modifiers.price_line
 from . import pairings as _pairings_mod, sales_mix as _sales_mix
 pairings = _pairings_mod.Pairings()                        # what goes with what: seed scenarios + every accepted order
 _sales_mix.PAIRS = pairings
@@ -56,7 +61,7 @@ def _on_consume(items):
     try:
         d = judges_router.day
         src = "sim" if d.running and d.mode == "demo" else "live"
-        pairings.learn(items, src, when=(f"{d.today} {int(d.clock // 60):02d}:{int(d.clock % 60):02d}" if d.running else ""))
+        pairings.learn([i for i in items if not i.get("auto")], src, when=(f"{d.today} {int(d.clock // 60):02d}:{int(d.clock % 60):02d}" if d.running else ""))
     except Exception:
         pass
 
@@ -280,12 +285,14 @@ def kpis():
 # ---------------- NFC table ordering + cashier pickup ----------------
 GUEST_MENU_FIELDS = ("item_code", "name_en", "name_ar", "category_en", "category_ar", "size", "temp",
                      "price_jod", "allergens", "dietary_tags", "caffeine", "age_group", "stock_status",
-                     "offer_pct", "offer_price_jod", "offer_label_ar")
+                     "offer_pct", "offer_price_jod", "offer_label_ar", "prep_min", "prep_max",
+                     "main_ingredients_ar", "milk_options")
 
 
 class QrItem(BaseModel):
     item_code: str
     qty: int = Field(ge=1, le=20)
+    mods: list[str] = Field(default_factory=list, max_length=15)
 
 
 class QrOrder(BaseModel):
@@ -306,8 +313,67 @@ def _table_ids():
 @app.get("/api/qr/menu")
 def qr_menu():
     """Guest-safe menu (no cost or margin) plus the valid table ids."""
-    items = [{k: m.get(k) for k in GUEST_MENU_FIELDS} for m in _call(data.get_menu)]
-    return {"tables": _table_ids(), "prep_statuses": PREP_STATUSES, "items": items, "nfc_demo": demo_on()}
+    menu = _call(data.get_menu)
+    items = [{k: m.get(k) for k in GUEST_MENU_FIELDS} for m in menu]
+    return {"tables": _table_ids(), "prep_statuses": PREP_STATUSES, "items": items, "nfc_demo": demo_on(),
+            "options": modifiers.menu_options(menu), "prefs": MOD_PREFS}
+
+
+class Price(BaseModel):
+    item_code: str
+    mods: list[str] = Field(default_factory=list, max_length=15)
+
+
+class ChatTurn(BaseModel):
+    who: str = Field(default="me", max_length=5)
+    text: str = Field(default="", max_length=400)
+
+
+class MenuChat(BaseModel):
+    message: str = Field(min_length=1, max_length=300)
+    history: list[ChatTurn] = Field(default_factory=list, max_length=12)
+
+
+@app.post("/api/qr/chat")
+def qr_chat(body: MenuChat):
+    """The guest's menu assistant: answers only from this café's menu, stock and options."""
+    from . import menu_chat
+    menu = _call(data.get_menu)
+    try:
+        blocked = stock_router.blocked()
+    except Exception:
+        blocked = set()
+    total = max(1, sum(pairings.items.values()))
+    popular = {c: 1000.0 * n / total for c, n in pairings.items.items()}
+    hist = [{"من": "الزبون" if h.who == "me" else "المساعد", "النص": h.text[:300]} for h in body.history[-8:]]
+    talk = menu_chat.small_talk(body.message)
+    fact = cafe_info.answer(body.message)
+    q, items = menu_chat.suggest(body.message, menu, modifiers.menu_options(menu), blocked, popular,
+                                 price_line=modifiers.price_line)
+    menu_ask = any(q[k] for k in ("want", "cat", "temp", "avoid", "pref") if k in q)
+    brief = [f"{m.get('name_ar') or m['name_en']} ({float(m.get('price_jod') or 0):.2f})" for m in menu
+             if m.get("stock_qty", 0) >= 1 and m["item_code"] not in blocked and not str(m["item_code"]).startswith("water_")]
+    if fact and not menu_ask:                      # a question about the café itself (hours, peak, wifi, booking...)
+        reply = menu_chat.llm_info(body.message, fact, cafe_info.facts()) or fact["ar"]
+        return {"reply": reply, "items": [], "understood": {"cafe_info": [fact["key"]]}}
+    if talk and not menu_ask:                      # hello / thanks / who are you: talk, do not push items
+        reply = menu_chat.llm_reply(body.message, [], q, cafe_info.facts(), hist, brief) or menu_chat.SMALL_AR[talk]
+        return {"reply": reply, "items": [], "understood": {"talk": [talk]}}
+    reply = menu_chat.llm_reply(body.message, items, q, cafe_info.facts(), hist, brief) or menu_chat.own_reply(q, items)
+    return {"reply": reply, "items": items, "understood": {k: sorted(v) for k, v in q.items() if v}}
+
+
+@app.post("/api/qr/price")
+def qr_price(body: Price):
+    """Live price of one customised item (the phone shows it while the guest picks; the order re-prices it)."""
+    m = next((x for x in _call(data.get_menu) if x["item_code"] == body.item_code), None)
+    if not m:
+        raise HTTPException(404, "صنف مش موجود")
+    try:
+        pl = modifiers.price_line(m, body.mods)
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    return {k: pl[k] for k in ("unit_price", "mods", "mods_ar", "allergens", "prep_extra")}
 
 
 MAX_PENDING_PER_SESSION = 3
@@ -467,9 +533,38 @@ app.include_router(make_guest_router(data, tags, sessions, desk, loyalty))
 judges_router = make_judges_router(data, agent, _has_credentials, bus, desk, procurement, decisions)
 app.include_router(judges_router)
 vision_router = make_vision_router(unity_fallback=judges_router.hub.to_unity, data=data,   # /ws/vision (Unity) + /ws/vision/view
-                                   on_table=judges_router.on_vision_table)
+                                   on_table=judges_router.on_vision_table,
+                                   protected=lambda: judges_router.day.journey_tables())
+sessions.keep = lambda: judges_router.day.journey_tables()
 app.include_router(vision_router)
-judges_router.day.vision_live = vision_router.hub.vision_live      # cameras, not timers, say when a table is clean
+judges_router.day.vision_live = vision_router.hub.vision_live
+from .spills import Spills  # noqa: E402
+from .cafe_info import CafeInfo  # noqa: E402
+from .ledger import Ledger  # noqa: E402
+cafe_info = CafeInfo(judges_router.day.footfall)       # the café's facts for guests (data/cafe_info.xlsx)
+ledger = Ledger(cafe_info.costs)                       # the agent's books: daily/weekly/monthly, money, staff
+
+
+def _close_books(partial=False):
+    d = judges_router.day
+    row = ledger.close_day(d, data, pantry, procurement, watches, desk, partial=partial)
+    if not partial:
+        from .shift_agent import REPORTS_DIR
+        tomorrow = d.today + timedelta(days=1)
+        made = []
+        if d.today.weekday() == 4:                     # Friday: the Jordan week (Saturday-Friday) is complete
+            made.append(ledger.write_period_md("week", d.today, REPORTS_DIR))
+        if tomorrow.month != d.today.month:
+            made.append(ledger.write_period_md("month", d.today, REPORTS_DIR))
+        for n in filter(None, made):
+            if n not in shift.reports:
+                shift.reports.insert(0, n)
+    return row
+
+
+judges_router.day.close_books = _close_books
+judges_router.day.spills = Spills(judges_router.day)                 # spills: happen -> seen -> decided -> cleaned -> checked
+judges_router.day.vision_table = lambda t: vision_router.hub.tables.last.get(t) if vision_router.hub.vision_live() else None      # cameras, not timers, say when a table is clean
 judges_router.day.vision_covers = lambda t: vision_router.hub.vision_live() and t in vision_router.hub.tables.best \
     and t in vision_router.hub.tables.last          # Unity's own table list only fills what the cameras don't see
 # per-staff counters come from the cameras: the system says what happened, YOLO (uniform classes) says who did it
@@ -498,6 +593,65 @@ judges_router.shift = shift
 judges_router.day.shift = shift
 desk.listeners.append(shift.on_alert)
 app.include_router(make_shift_router(shift))
+
+# ---------------- staff smartwatches: every instruction of the agent lands on the person's wrist ----------------
+from .watch import Watches
+_loop_ref = {}
+
+
+def _unity_soon(msg):
+    loop = _loop_ref.get("loop")
+    if loop and loop.is_running() and not loop.is_closed():
+        asyncio.run_coroutine_threadsafe(judges_router.hub.to_unity(msg), loop)
+
+
+watches = Watches(lambda: judges_router.day if judges_router.day.running else None, lambda: shift, desk, _unity_soon)
+judges_router.hub.taps.append(watches.tap)
+shift.watches = watches
+judges_router.day.watches = watches
+if hasattr(data, "eta_hook"):
+    def _eta(o):
+        d = judges_router.day
+        if not d.running:
+            return None
+        e = d.eta_for(o["order_id"])
+        return e if e is not None else d.eta_preview(o["items"])
+    data.eta_hook = _eta
+
+
+@app.on_event("startup")
+async def _watch_loop_ref():
+    _loop_ref["loop"] = asyncio.get_running_loop()
+
+
+@app.get("/api/watch")
+def watch_all():
+    """Every staff member's watch: open cards, unseen ones, how fast they answer."""
+    roster = list(judges_router.day.host.staff) if getattr(judges_router.day, "host", None) else []
+    return watches.summary(roster)
+
+
+@app.get("/api/watch/{staff_id}")
+def watch_one(staff_id: str):
+    sid = staff_id.upper()
+    st = (judges_router.day.host.staff or {}).get(sid) if getattr(judges_router.day, "host", None) else None
+    return {"staff_id": sid, "staff": st, "cards": watches.view(sid, 20)}
+
+
+@app.post("/api/watch/{staff_id}/{card_id}/{status}")
+def watch_answer(staff_id: str, card_id: str, status: str):
+    """The staff member taps the watch: acked (seen) or done."""
+    try:
+        return watches.answer(card_id, status, by="staff")
+    except KeyError:
+        raise HTTPException(404, "card not found")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/watch")
+def watch_page():
+    return FileResponse(FRONTEND / "watch.html", headers=NO_CACHE)
 stock_router = make_stock_router(pantry, procurement, data, lambda: shift)
 app.include_router(stock_router)
 _day.recommend_blocked = stock_router.blocked
@@ -587,6 +741,87 @@ def judge_wrong_order(body: WrongOrder):
     return {"ok": True, "incident": inc["id"], "table": inc["table"], "kind_ar": inc["kind_ar"]}
 
 
+class SpillReq(BaseModel):
+    table: str | None = None
+    size: str | None = None
+    spot: str | None = None
+
+
+@app.post("/api/judges/spill")
+async def judge_spill(body: SpillReq):
+    """Judge button: a random spill at a table with guests (or the one picked). The agent handles the rest."""
+    d = judges_router.day
+    if not d.running:
+        raise HTTPException(409, "ابدأ اليوم أول")
+    import random as _r
+    tables = [body.table.upper()] if body.table else (list(d.parties) or [t for t in d.tables()])
+    s = await d.spills.happen(_r.choice(tables), size=body.size, spot=body.spot, by="judge")
+    if not s:
+        raise HTTPException(409, "في انسكاب شغال على هالطاولة")
+    return {"ok": True, "spill": s}
+
+
+@app.get("/api/reports/books")
+def books_view():
+    """The agent's books: days, weeks, months, finance, staff performance (also saved to data/reports.xlsx)."""
+    return ledger.view()
+
+
+@app.post("/api/reports/books/today")
+def books_today():
+    """Today so far, without waiting for closing time."""
+    if judges_router.day.status_ not in ("running", "paused", "finished"):
+        raise HTTPException(409, "ابدأ اليوم أول")
+    return {"ok": True, "day": _close_books(partial=judges_router.day.status_ != "finished")}
+
+
+class PeriodBody(BaseModel):
+    kind: str = "month"
+
+
+@app.post("/api/reports/books/period")
+def books_period(body: PeriodBody):
+    from .shift_agent import REPORTS_DIR
+    kind = "week" if body.kind == "week" else "month"
+    d = judges_router.day.today
+    ref = d if any(x["date"][:7] == d.isoformat()[:7] for x in ledger.days) or kind == "week" else \
+        date.fromisoformat(ledger.days[-1]["date"]) if ledger.days else d
+    if kind == "week" and ledger.days and not any(x["date"] >= (d - timedelta(days=7)).isoformat() for x in ledger.days):
+        ref = date.fromisoformat(ledger.days[-1]["date"])
+    name = ledger.write_period_md(kind, ref, REPORTS_DIR)
+    if not name:
+        raise HTTPException(404, "ما في أيام مسجلة لهالفترة لسا")
+    if name not in shift.reports:
+        shift.reports.insert(0, name)
+    return {"ok": True, "file": name, "url": f"/api/shift/reports/{name}"}
+
+
+@app.post("/api/reports/books/fill")
+def books_fill():
+    """Use the fast-simulated history (door counter) to fill past days in the books, marked as such."""
+    n = ledger.fill_from_footfall(judges_router.day.footfall.rows)
+    return {"ok": True, "added": n}
+
+
+@app.get("/api/reports/books.xlsx")
+def books_xlsx():
+    from .ledger import XLSX
+    ledger.write_xlsx()
+    return FileResponse(XLSX, filename="cafe_reports.xlsx",
+                        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+@app.get("/api/cafe/info")
+def cafe_facts():
+    cafe_info.load()
+    return {"facts": cafe_info.facts(), "hours": cafe_info.hours}
+
+
+@app.get("/api/spills")
+def spills_view():
+    return judges_router.day.spills.view()
+
+
 @app.post("/api/judges/bakery_extra")
 def judge_bakery_extra():
     """The bakery sent too much this morning (or it was a quiet day): items that expire tonight are left over."""
@@ -665,6 +900,8 @@ async def seating_answer(cid: str, body: SeatAnswer):
 from .lamps import Lamps, STATES as LAMP_STATES  # noqa: E402
 
 lamps = Lamps(data, desk, judges_router.day)
+from . import journey as _jmod  # noqa: E402
+_jmod.journey_lamps.append(lamps)
 shift.lamps = lamps
 lamps.link_status = lambda: {
     "unity": bool(judges_router.hub.unity), "vision_live": vision_router.hub.vision_live(),
@@ -700,6 +937,14 @@ async def _lamp_loop():
                 pass
             await asyncio.sleep(1)
     asyncio.ensure_future(run())
+
+
+@app.get("/api/agent/overview")
+def agent_overview():
+    """The agent in one picture for the judges: what it watches, decides, controls, and what waits for approval."""
+    from .agent_view import overview
+    return overview(data, judges_router.day, shift, vision_router.hub, pantry, procurement, watches, lamps,
+                    judges_router.hub, desk)
 
 
 @app.get("/api/lamps")

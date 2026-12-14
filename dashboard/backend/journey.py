@@ -23,21 +23,21 @@ STEPS = ["pick", "enter", "sit", "nfc", "order", "served", "leave", "after"]
 JOURNEY_PERSONAS = [
     {"id": "regular", "base": "regular", "emoji": "🧑", "name_ar": "زبون عادي", "guests": 1, "needs": [],
      "description_ar": "جاي لحاله يشرب قهوة. بتشوف الرحلة العادية: باب، طاولة، NFC، طلب، بيجر.",
-     "traits_ar": ["شخص واحد", "طلب سريع"], "img": "/static/img/persona_regular.png"},
+     "traits_ar": ["شخص واحد", "طلب سريع"], "img": "/static/img/persona_regular.png?v=2"},
     {"id": "blind", "base": "regular", "emoji": "🦯", "name_ar": "زبون كفيف", "guests": 1, "needs": ["visual_assist"],
      "description_ar": "ماشي بعصاه. كاميرا الباب بتلاحظه والوكيل بيبعت موظف يرافقه لطاولة قريبة ويقرأله المنيو.",
-     "traits_ar": ["على رجليه", "بحتاج مرافقة"], "img": "/static/img/persona_blind.png"},
+     "traits_ar": ["على رجليه", "بحتاج مرافقة"], "img": "/static/img/persona_blind.png?v=2"},
     {"id": "wheelchair", "base": "wheelchair_guest", "emoji": "♿", "name_ar": "زبونة على كرسي متحرك", "guests": 1,
      "needs": ["wheelchair_accessible"],
      "description_ar": "الوكيل بيحجزلها طاولة مهيأة للكرسي وبفتح الطريق، والموظف بيستقبلها عالباب.",
-     "traits_ar": ["طاولة مهيأة", "استقبال عالباب"], "img": "/static/img/persona_wheelchair.png"},
+     "traits_ar": ["طاولة مهيأة", "استقبال عالباب"], "img": "/static/img/persona_wheelchair.png?v=2"},
     {"id": "family", "base": "family_nut_allergy", "emoji": "👨‍👩‍👦", "name_ar": "عائلة", "guests": 3,
      "needs": ["child_seat"],
      "description_ar": "أب وأم وطفل عنده حساسية مكسرات. النظام بنبّه على أي صنف فيه مكسرات وبجهز كرسي أطفال.",
-     "traits_ar": ["3 أشخاص", "حساسية مكسرات", "كرسي أطفال"], "img": "/static/img/persona_family.png"},
+     "traits_ar": ["3 أشخاص", "حساسية مكسرات", "كرسي أطفال"], "img": "/static/img/persona_family.png?v=2"},
     {"id": "group", "base": "student_group", "emoji": "👥", "name_ar": "قروب أصحاب", "guests": 5, "needs": [],
      "description_ar": "5 أصحاب بطلب كبير وإضافات من نفس جلسة الطاولة. بتشوف ضغط البار وكيف الوكيل بيوزّع الشغل.",
-     "traits_ar": ["5 أشخاص", "طلب كبير"], "img": "/static/img/persona_group.png"},
+     "traits_ar": ["5 أشخاص", "طلب كبير"], "img": "/static/img/persona_group.png?v=2"},
 ]
 
 
@@ -53,6 +53,9 @@ class Step(BaseModel):
     step: str
     table: str | None = None
     forget: str | None = None
+
+
+journey_lamps = []          # set by app: [Lamps]
 
 
 def make_journey_router(data, judges_router, pantry=None, recommend=None):
@@ -94,6 +97,7 @@ def make_journey_router(data, judges_router, pantry=None, recommend=None):
         j = {"id": jid, "persona": persona, "step": "pick", "table": None, "order_ids": [], "view": "pov",
              "started": datetime.now().isoformat(timespec="seconds"), "clock": day.status()["clock"], "forget": None}
         J[jid] = j
+        day.journey_live = jid               # near real-time clock while the judge walks the guest through
         await unity(j, "start")
         return j
 
@@ -154,6 +158,8 @@ def make_journey_router(data, judges_router, pantry=None, recommend=None):
                 asyncio.ensure_future(later())
             j["step"] = "after"
             j["left_at"] = datetime.now().isoformat(timespec="seconds")
+            if day.journey_live == jid:
+                day.journey_live = None
         else:
             raise HTTPException(400, "خطوة مش معروفة")
         return j
@@ -173,6 +179,8 @@ def make_journey_router(data, judges_router, pantry=None, recommend=None):
             served = [o for o in orders if o["prep_status"] == "picked_up"]
             if orders and j["step"] in ("nfc", "sit"):
                 j["step"] = "order"
+                if getattr(day, "loop", None) and day.loop.is_running():
+                    asyncio.run_coroutine_threadsafe(unity(j, "order", order_id=orders[-1]["order_id"]), day.loop)
             if served and j["step"] == "order":
                 j["step"] = "served"
             out["step"] = j["step"]
@@ -180,7 +188,8 @@ def make_journey_router(data, judges_router, pantry=None, recommend=None):
             out["suggestions"] = recommend(codes, p_allergies(j)) if recommend and codes else []
             t = next((t for t in data.get_tables() if t["table_id"] == table), {})
             out["table_state"] = t.get("state")
-            out["led"] = t.get("led")
+            lamp = journey_lamps[0].lamp(table) if journey_lamps else None     # the same lamp Unity and the Arduino show
+            out["led"] = {"hex": lamp["hex"], "ar": lamp["ar"], "pattern": lamp["pattern"], "state": lamp["state"]} if lamp else t.get("led")
             # what the café and the agent did about this table since the journey began
             feed = []
             for rx in list(hub.reactions)[:250]:

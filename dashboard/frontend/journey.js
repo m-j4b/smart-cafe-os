@@ -151,7 +151,7 @@ window.Journey = (() => {
           ${S.phoneOpen ? `<iframe class="jr-phone" src="${esc(j.order_url || "/nfc/demo/" + j.table)}" title="منيو الطاولة"></iframe>` : ""}</div>`;
       }
       return `<div class="jr-card"><h4>الخطوة 6: شو عمل الوكيل بعد ما طلعت</h4>${who()}
-        <p>حالة الطاولة: <b>${esc(j.table_state || "-")}</b> ${j.led ? `<span style="display:inline-block;width:14px;height:14px;border-radius:50%;background:${esc(j.led.hex)};vertical-align:middle"></span>` : ""}</p>
+        <p>حالة الطاولة: <b>${esc(j.table_state || "-")}</b> </p>${j.led ? `<p>💡 لمبة طاولتك: <span style="display:inline-block;width:14px;height:14px;border-radius:50%;background:${esc(j.led.hex)};vertical-align:middle;box-shadow:0 0 8px ${esc(j.led.hex)}"></span> <b>${esc(j.led.ar || "")}</b> <small style="opacity:.7">(نفس لمبة الطاولة باللعبة)</small></p>` : ""}
         <p class="jr-hint">الكاميرا بتشوف الطاولة فضيت، والوكيل بيبعت موظف ينظفها${j.forget ? "، وبيسجّل الغرض المنسي بالأمانات" : ""}. شوف التفاصيل تحت.</p>
         <div class="jr-row"><button class="jr-big" data-view="cctv">📹 شوف كاميرا الطاولة</button><button class="jr-big alt" data-act="again">🔁 رحلة جديدة</button></div></div>`;
     }

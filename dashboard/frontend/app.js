@@ -47,23 +47,17 @@ async function loadAll() {
 }
 
 function render() {
-  renderStats();
-  renderAlerts();
-  renderTables();
-  renderQueue();
-  renderVision();
-  renderLog();
-  renderMenu();
-  renderInventory();
-  renderPOs();
-  renderLost();
-  renderDecisions();
+  // each panel draws on its own: a panel that is not on this page never stops the others
+  for (const f of [renderStats, renderAlerts, renderTables, renderQueue, renderVision, renderLog, renderMenu,
+                   renderInventory, renderPOs, renderLost, renderDecisions]) {
+    try { f(); } catch { /* panel not on this page */ }
+  }
 }
 
 // ---------------- inventory: coverage + supplier ETA ----------------
 function renderInventory() {
   const inv = state.inventory;
-  if (!inv) return;
+  if (!inv || !$("inv-meta") || !$("inv-body")) return;   // old inventory table is not on the unified page
   const s = inv.summary || {};
   $("inv-meta").textContent = `${s.out} out · ${s.low} low · ${s.ok} ok · ${s.on_order} on order`;
   $("inv-basis").textContent = `Per day = sales ${inv.basis} scaled to a ${inv.open_hours_per_day}-hour day (no sales yet: 2× reorder level)`;
@@ -423,6 +417,7 @@ async function decide(id, decision) {
 // ---------------- vision ----------------
 function renderVision() {
   const v = state.vision;
+  if (!$("feed-label")) return;            // the old camera preview panel is not on this page
   if (!v) {
     $("feed-label").textContent = "VISION FEED UNAVAILABLE";
     $("feed-boxes").innerHTML = ""; $("vision-legend").innerHTML = "";

@@ -67,115 +67,143 @@ window.AgentConsole = (() => {
 .ac-tools{width:100%;border-collapse:collapse;font-size:12.5px}
 .ac-tools td,.ac-tools th{padding:5px 6px;border-bottom:1px solid rgba(127,127,127,.2);text-align:right}
 .ac-tools td.n{font-weight:800;text-align:center}
-.ac-muted{opacity:.7;font-size:12.5px}`;
+.ac-muted{opacity:.7;font-size:12.5px}
+.ac-loop{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+@media(max-width:900px){.ac-loop{grid-template-columns:repeat(2,1fr)}}
+.ac-lp{border-radius:14px;padding:10px 12px;background:rgba(127,127,127,.1);position:relative;transition:.3s}
+.ac-lp b{font:800 15px/1.3 var(--f-head,inherit)}.ac-lp .n{float:left;font:800 20px/1 var(--f-head,inherit);opacity:.85}
+.ac-lp small{display:block;opacity:.75;font-size:12px;margin-top:3px}
+.ac-lp.on{background:#2f6bff;color:#fff;box-shadow:0 0 0 3px #2f6bff55}
+.ac-lp:not(:last-child)::after{content:"←";position:absolute;left:-10px;top:50%;transform:translateY(-50%);opacity:.6;font-weight:800}
+.ac-sens{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:8px}
+.ac-sen{display:grid;grid-template-columns:30px 1fr;gap:2px 8px;padding:8px 10px;border-radius:12px;background:rgba(22,163,74,.10);border-inline-start:4px solid #16a34a}
+.ac-sen.warn{background:rgba(245,158,11,.12);border-color:#f59e0b}.ac-sen.bad{background:rgba(220,38,38,.12);border-color:#dc2626}
+.ac-sen i{font-style:normal;font-size:20px;grid-row:span 2}.ac-sen span{font-size:12.5px;opacity:.85}
+.ac-feed{display:grid;gap:7px;max-height:560px;overflow:auto}
+.ac-d{display:grid;grid-template-columns:52px 1fr;gap:4px 10px;padding:8px 10px;border-radius:12px;background:rgba(127,127,127,.07)}
+.ac-d.warn{background:rgba(245,158,11,.10)}.ac-d.fresh{animation:acnew 1.4s}
+.ac-d .t{font-weight:800;opacity:.75;font-size:12.5px;grid-row:span 3}
+.ac-d .why{font-size:12.5px;opacity:.85}
+.ac-d .res{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px}
+.ac-ctl{display:grid;gap:6px}
+.ac-c{display:grid;grid-template-columns:28px 1fr auto;gap:2px 8px;align-items:center;padding:7px 9px;border-radius:10px;background:rgba(127,127,127,.07)}
+.ac-c small{grid-column:2;opacity:.75;font-size:12px}
+.ac-c .who{grid-row:span 2;border-radius:999px;padding:3px 9px;font-size:11.5px;font-weight:700;background:#16a34a33}
+.ac-c .who.ask{background:#f59e0b55}
+.ac-rule{display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:12.5px}
+.ac-rule div{border-radius:10px;padding:7px 9px;background:rgba(127,127,127,.08);line-height:1.6}
+.ac details.ac-more{border:1px solid rgba(127,127,127,.3);border-radius:14px;padding:8px 12px}
+.ac details.ac-more>summary{margin:0}`;
     document.head.appendChild(s);
   }
 
   function mount(el) {
     style();
     el.innerHTML = `<div class="ac">
-      <div class="ac-intro">الوكيل <b>شغّال لحاله طول الوردية</b>، ومش بيستنى منك أوامر. كل كم ثانية بيقرأ الكاميرات والطاولات والطلبات والمطبخ والمخزون والحجوزات والموظفين،
-        <b>بيحس بالخطر</b> (طابور طويل، مادة رح تخلص، طاولة متسخة، زبون بيستنى)، <b>بيقرر ويشرح السبب</b>، و<b>بينفّذ بأدوات حقيقية</b>
-        (مهام للموظفين، لمبات الطاولات، رسائل، طلبيات، تقارير). <b>القرارات الحساسة بس</b> (شراء، خصم كبير، حجز كبير) بتوصلك للموافقة.
-        كل هذا بعقل خاص بالمشروع (قواعد + مخطِّط) بدون أي ذكاء اصطناعي خارجي.</div>
-      <div class="ac-flow"></div>
+      <div class="ac-intro">الوكيل هو <b>مدير وردية</b> خاص بالمشروع (بدون ذكاء اصطناعي خارجي). بيشتغل لحاله طول الوقت بهالدورة:
+        <b>يراقب</b> المقهى ← <b>يقرر</b> شو الأهم وليش ← <b>ينفّذ</b> بإيده (ساعات الموظفين، اللمبات، المهام، البيجر) ← <b>يتأكد</b> إنه الشي صار.
+        الأشياء الحساسة بس (فلوس، شراء، خصم كبير) <b>بتستنى موافقتك</b>.</div>
+      <div class="ac-loop"></div>
       <div class="ac-cols">
-        <div class="ac-box"><h4>📡 رادار المخاطر <span class="ac-muted" style="font-weight:400">· الوكيل بيقيسها لحاله كل دورة</span></h4>
-          <div class="ac-risks"></div>
-          <h4 style="margin-top:6px">🗺️ اللي بيراقبه وبيديره</h4>
-          <div class="ac-plan"></div>
-          <details class="ac-more"><summary>✍️ تعليمات إضافية للوكيل (اختياري)</summary>
-          <div class="sub">مثلاً: "خلّي الطاولات تتنظف خلال 3 دقائق وتقرير كل ساعة". الوكيل بيضيفها لشغله، وبيضل يراقب كل شي.</div>
-          <textarea class="ac-goal"></textarea>
-          <div class="ac-row"><button class="pri ac-set">أضف التعليمات</button><button class="ac-def">رجّع الافتراضي</button>
-            <button class="ac-wake">راجع الوضع هلأ</button><button class="ac-rep">📄 تقرير الآن</button><button class="ac-week">📈 تقرير أسبوعي</button>
-            <label class="ac-row ac-muted"><input type="checkbox" class="ac-auto"> 🔁 أيام متتالية تلقائياً</label></div>
-          <div class="ac-msg ac-muted"></div></details></div>
+        <div class="ac-box"><h4>👁️ شو بيراقب هلأ</h4><div class="sub">الأخضر تمام، الأصفر بده انتباه، الأحمر الوكيل شغّال عليه</div><div class="ac-sens"></div>
+          <h4 style="margin-top:4px">📡 تقييمه للمخاطر وشو ناوي يعمل</h4><div class="ac-risks"></div></div>
         <div style="display:grid;gap:14px;align-content:start">
-          <div class="ac-box"><h4>✋ قرارات بانتظار موافقتك</h4><div class="sub">الطلبيات، الخصومات الكبيرة، الحجوزات الكبيرة: الوكيل ما بينفذها إلا بموافقتك</div><div class="ac-aps"></div></div>
-          <div class="ac-box"><h4>🏁 شروط المسابقة للوكيل (مع الدليل الحي)</h4><div class="ac-gate"></div></div>
+          <div class="ac-box"><h4>✋ بانتظار موافقتك <span class="ac-pill ac-apn">0</span></h4><div class="ac-aps"></div>
+            <div class="ac-rule"><div>✅ <b>بيعملها لحاله:</b><br>توزيع المهام، تنبيهات الساعات، لمبات الطاولات، ترتيب البار، الوقت المتوقع والبيجر، مي الطاولة، الإغلاق، تعويض صغير، التقارير</div>
+              <div>✋ <b>ما بيعملها إلا بموافقتك:</b><br>طلبيات الشراء، الخصم الكبير، التعويض الكبير، الحجوزات الكبيرة، شراء طارئ من برّا</div></div></div>
+          <div class="ac-box"><h4>🎛️ شو بيتحكم فيه</h4><div class="ac-ctl"></div></div>
         </div>
       </div>
-      <div class="ac-box"><h4>📏 أداء الوكيل</h4><div class="ac-kpis"></div></div>
-      <div class="ac-cols">
-        <div class="ac-box"><h4>⚡ قرارات الوكيل لحظة بلحظة</h4><div class="sub">كل سطر: شو شاف الوكيل ← شو قرر وليش ← الأداة اللي استعملها ← النتيجة</div><div class="ac-runs"></div></div>
-        <div style="display:grid;gap:14px;align-content:start">
-          <div class="ac-box"><h4>🧰 أدوات الوكيل (وين بيصير الفعل)</h4><table class="ac-tools"></table></div>
-          <div class="ac-box"><h4>📄 التقارير</h4><div class="ac-reports ac-muted"></div></div>
-        </div>
-      </div></div>`;
+      <div class="ac-box"><h4>⚡ قراراته لحظة بلحظة</h4><div class="sub">كل قرار: الساعة · شو عمل · ليش · الأداة اللي استعملها · وهل تأكد إنه صار</div><div class="ac-feed"></div></div>
+      <details class="ac-more"><summary>🏁 شروط المسابقة للوكيل (مع الدليل الحي) · 📏 أداؤه</summary>
+        <div class="ac-gate" style="margin-top:8px"></div><div class="ac-kpis" style="margin-top:8px"></div></details>
+      <details class="ac-more"><summary>🧰 كل أدوات الوكيل · 🗺️ أهدافه الدائمة</summary>
+        <div class="ac-cols" style="margin-top:8px"><table class="ac-tools"></table><div class="ac-plan"></div></div></details>
+      <details class="ac-more"><summary>✍️ تعليمات إضافية للوكيل (اختياري) · 📄 التقارير</summary>
+        <div class="sub" style="margin-top:8px">مثلاً: "خلّي الطاولات تتنظف خلال 3 دقائق وتقرير كل ساعة". الوكيل بيضيفها لشغله، وبيضل يراقب كل شي.</div>
+        <textarea class="ac-goal"></textarea>
+        <div class="ac-row"><button class="pri ac-set">أضف التعليمات</button><button class="ac-def">رجّع الافتراضي</button>
+          <button class="ac-wake">راجع الوضع هلأ</button><button class="ac-rep">📄 تقرير الآن</button><button class="ac-week">📈 تقرير أسبوعي</button>
+          <label class="ac-row ac-muted"><input type="checkbox" class="ac-auto"> 🔁 أيام متتالية تلقائياً</label></div>
+        <div class="ac-reports ac-muted"></div></details>
+      <div class="ac-msg ac-muted"></div></div>`;
     const $ = (s) => el.querySelector(s);
-    let typed = false, lastRun = null;
+    let typed = false, lastTop = null;
     $(".ac-goal").addEventListener("input", () => (typed = true));
 
+    function renderView(v) {
+      $(".ac-loop").innerHTML = (v.loop || []).map((l) => `<div class="ac-lp ${l.key === v.phase ? "on" : ""}"><span class="n">${esc(l.n)}</span>
+        <b>${l.icon} ${esc(l.name)}</b><small>${esc(l.text)}</small></div>`).join("");
+      $(".ac-sens").innerHTML = (v.sensors || []).map((x) => `<div class="ac-sen ${x.level}"><i>${x.icon}</i><b>${esc(x.name)}</b><span>${esc(x.text)}</span></div>`).join("");
+      $(".ac-ctl").innerHTML = (v.controls || []).map((c) => `<div class="ac-c"><span>${c.icon}</span><b>${esc(c.name)}</b>
+        <span class="who ${c.who === "لحاله" ? "" : "ask"}">${esc(c.who)}</span><small>${esc(c.text)}</small></div>`).join("");
+      const aps = v.approvals || [];
+      $(".ac-apn").textContent = aps.length;
+      if (!el.querySelector(".ac-aps input:focus")) {
+        $(".ac-aps").innerHTML = aps.map((a) => `<div class="ac-ap" data-id="${esc(a.id)}" data-body="${esc(a.body)}" data-url="${esc(a.url)}"><b>${esc(a.what)}</b>
+          ${a.why ? `<span class="ac-muted">ليش: ${esc(a.why)}</span>` : ""}${(a.details || []).length ? `<span class="ac-muted">${a.details.map(esc).join(" · ")}</span>` : ""}
+          <input placeholder="ملاحظة (اختياري)"><div class="ac-row"><button class="ok" data-d="approve">موافقة</button><button class="no" data-d="reject">رفض</button></div></div>`).join("")
+          || `<span class="ac-muted">ما في شي بستنى موافقتك هلأ ✓</span>`;
+      }
+      const feed = v.feed || [], top = feed[0], key = top ? top.ts + top.title : null;
+      $(".ac-feed").innerHTML = feed.map((d, i) => `<div class="ac-d ${d.kind === "warn" ? "warn" : ""} ${i === 0 && key !== lastTop ? "fresh" : ""}">
+          <span class="t">${esc(d.clock)}</span><b>${esc(d.title)}</b>
+          <span class="why">${d.why ? "ليش: " + esc(d.why) : ""}${(d.more || []).length ? " · " + d.more.map(esc).join(" · ") : ""}</span>
+          <span class="res"><span class="ac-tool ${d.ok ? "" : "bad"}">🔧 ${esc(d.tool)}${d.target ? " · " + esc(d.target) : ""}</span>
+          ${d.verify ? `<span class="ac-pill ${/✓/.test(d.verify) ? "done" : /👀/.test(d.verify) ? "doing" : ""}">${esc(d.verify)}</span>` : ""}</span></div>`).join("")
+        || `<span class="ac-muted">أول ما يفتح الكافيه، قرارات الوكيل بتظهر هون مع السبب والنتيجة</span>`;
+      lastTop = key;
+    }
+
     function render(s) {
-      const m = s.metrics || {}, pend = (s.approvals || []).filter((a) => a.status === "pending");
+      const m = s.metrics || {};
       if (!typed) $(".ac-goal").value = s.goal || "";
-      const risks = s.risks || [];
-      const hot = risks.filter((r) => r.level !== "ok").length;
-      $(".ac-risks").innerHTML = risks.map((r) => `<div class="ac-risk ${r.level}"><b>${esc(r.area)}</b><span>${esc(r.text)}</span>
+      $(".ac-risks").innerHTML = (s.risks || []).map((r) => `<div class="ac-risk ${r.level}"><b>${esc(r.area)}</b><span>${esc(r.text)}</span>
         <small>${r.level === "ok" ? "✓ " : "⚡ الوكيل: "}${esc(r.action)}</small></div>`).join("") || `<span class="ac-muted">بيبلش يقيس أول ما يفتح الكافيه</span>`;
-      const steps = [["📡", "مخاطر الآن", hot], ["🗺️", "بيراقب", (s.plan || []).length],
-        ["👁️", "أحداث شافها", m.events_seen ?? 0], ["⚡", "أفعال نفّذها", m.actions ?? 0],
-        ["✋", "بانتظارك", pend.length], ["📄", "تقارير", m.reports ?? 0]];
-      $(".ac-flow").innerHTML = steps.map(([i, l, v]) => `<div class="ac-step"><span>${i} ${l}</span><b>${esc(v)}</b></div>`).join("");
       const objs = s.objectives || [];
-      $(".ac-plan").innerHTML = (s.plan || []).map((p, i) => {
+      $(".ac-plan").innerHTML = (s.plan || []).map((p) => {
         const o = objs.find((x) => x.key === p.key) || {}, [ic, lab] = ST[p.status] || ["", p.status];
         return `<div class="ac-obj"><b>${ic}</b><div>${esc(p.step)}<small>${esc(o.why || "")}</small></div><span class="ac-pill ${p.status}">${lab}</span></div>`;
-      }).join("") || `<span class="ac-muted">بيبلش أول ما يفتح الكافيه</span>`;
-      $(".ac-aps").innerHTML = pend.map((a) => `<div class="ac-ap" data-id="${esc(a.id)}"><b>${esc(a.title_ar)}</b>
-          <span class="ac-muted">ليش: ${esc(a.reason_ar || "")}</span><span class="ac-muted">${(a.details || []).map(esc).join(" · ")}</span>
-          <input placeholder="ملاحظة (اختياري)"><div class="ac-row"><button class="ok" data-d="approve">موافقة</button><button class="no" data-d="reject">رفض</button></div></div>`).join("")
-        || `<span class="ac-muted">ما في شي معلّق هلأ ✓</span>`;
-      const used = (s.tools || []).filter((t) => t.used);
-      const ext = used.filter((t) => !["decision_log", "footfall_analyze"].includes(t.name));
+      }).join("");
+      const ext = (s.tools || []).filter((t) => t.used && !["decision_log", "footfall_analyze"].includes(t.name));
       const ap = m.approvals || {};
       const gate = [
-        [objs.length > 0, "هدف الوردية ← خطة بنفسه", `قسّم هدف الوردية لـ ${objs.length} هدف فرعي وبيختار الخطوات حسب الوضع`],
+        [objs.length > 0, "هدف ← خطة بنفسه", `قسّم شغل الوردية لـ ${objs.length} هدف وبيختار الخطوات حسب الوضع`],
         [ext.length >= 2, "يستعمل أداتين خارجيتين أو أكثر", ext.length ? ext.map((t) => t.ar).join("، ") : "لسا ما استعمل أدوات"],
         [(m.tasks_sent || 0) + (m.reports || 0) > 0, "ينفّذ فعل حقيقي خارج المحادثة", `${m.tasks_sent || 0} مهمة للموظفين · ${m.reports || 0} ملف تقرير`],
         [(ap.pending || 0) + (ap.approved || 0) + (ap.rejected || 0) > 0, "يوقف لموافقة الإنسان قبل الحساس",
           `معلّق ${ap.pending || 0} · وافقت ${ap.approved || 0} · رفضت ${ap.rejected || 0}`],
       ];
       $(".ac-gate").innerHTML = gate.map(([ok, t, ev]) => `<div class="ac-g ${ok ? "" : "no"}"><b>${ok ? "✅" : "⏳"}</b><div>${t}<small>${esc(ev)}</small></div></div>`).join("");
-      const k = [["⏱️ زمن الاستجابة", m.avg_response_s != null ? m.avg_response_s + " ث" : "-"], ["🧹 مهام أنجزت", `${m.tasks_done || 0}/${m.tasks_sent || 0}`],
+      const k = [["⏱️ سرعة الرد", m.avg_response_s != null ? m.avg_response_s + " ث" : "-"], ["🧹 مهام أنجزت", `${m.tasks_done || 0}/${m.tasks_sent || 0}`],
         ["⌛ معدل إنجاز المهمة", m.avg_task_min != null ? m.avg_task_min + " د" : "-"], ["🎯 ضمن المهلة", m.within_sla_pct != null ? m.within_sla_pct + "%" : "-"],
-        ["📣 تصعيدات", m.escalations || 0], ["☕ بريكات (موافقة/تأجيل)", m.breaks ? `${m.breaks.approved}/${m.breaks.deferred}` : "-"],
-        ["📞 حجوزات أكدها", m.bookings ? m.bookings.confirmed : "-"], ["📟 انتظار (معدل)", m.waitlist && m.waitlist.avg_wait_min != null ? m.waitlist.avg_wait_min + " د" : "-"]];
+        ["📣 تصعيدات", m.escalations || 0], ["☕ بريكات (موافقة/تأجيل)", m.breaks ? `${m.breaks.approved}/${m.breaks.deferred}` : "-"]];
       $(".ac-kpis").innerHTML = k.map(([l, v]) => `<div class="ac-k"><b>${esc(v)}</b><span>${l}</span></div>`).join("");
-      const top = (s.runs || [])[0];
-      $(".ac-runs").innerHTML = (s.runs || []).slice(0, 10).map((r, i) => `<div class="ac-run ${i === 0 && top && top.id !== lastRun ? "fresh" : ""}">
-          <header><b>${esc(r.clock || "")}</b><span class="ac-pill">${esc(TRIG[r.trigger] || r.trigger)}</span>
-          ${(r.event_names || []).map((e) => `<span class="ac-pill">${esc(EV[e] || e)}</span>`).join("")}
-          ${r.think_ms != null ? `<span class="ac-muted">فكّر ${r.think_ms} ms</span>` : ""}</header>
-          ${(r.steps || []).map((x) => `<div class="ac-st"><span class="ac-tool ${x.ok ? "" : "bad"}">${x.ok ? "✓" : "❌"} ${esc(((s.tools || []).find((t) => t.name === x.tool) || {}).ar || x.tool)}${x.input && x.input.table ? " " + esc(x.input.table) : ""}${x.input && x.input.staff_id ? " " + esc(x.input.staff_id) : ""}</span>
-            <span>${esc(x.why)}${x.input && (x.input.reason_ar || x.input.text_ar) ? `<br><span class="ac-muted">${esc(x.input.reason_ar || x.input.text_ar)}</span>` : ""}</span></div>`).join("")}
-          ${r.error ? `<span class="ac-pill bad">${esc(r.error)}</span>` : ""}</div>`).join("") || `<span class="ac-muted">لما يصير شي بالمقهى، قرارات الوكيل بتظهر هون</span>`;
-      lastRun = top && top.id;
       $(".ac-tools").innerHTML = `<tr><th>الأداة</th><th>شو بتعمل</th><th>وين الفعل</th><th>مرات</th></tr>` + (s.tools || []).map((t) =>
         `<tr><td><b>${esc(t.ar)}</b></td><td>${esc(t.desc)}</td><td>${esc(t.target)}</td><td class="n">${t.used || "-"}</td></tr>`).join("");
       $(".ac-reports").innerHTML = (s.reports || []).slice(0, 6).map((r) => `<a href="/api/shift/reports/${encodeURIComponent(r)}" target="_blank">${r.includes("_week_") ? "📈" : "📄"} ${esc(r)}</a>`).join("<br>")
         || "التقرير بينكتب تلقائياً آخر اليوم، أو اضغط 📄 تقرير الآن";
     }
 
-    async function load() { try { render(await api("/api/shift/state")); } catch { /* server down */ } }
+    async function loadView() { try { renderView(await api("/api/agent/overview")); } catch { /* server down */ } }
+    async function load() { try { render(await api("/api/shift/state")); } catch { /* server down */ } loadView(); }
     async function act(fn, ok) {
       $(".ac-msg").textContent = "…";
       try { const r = await fn(); $(".ac-msg").textContent = ok(r); } catch (e) { $(".ac-msg").textContent = "⚠️ " + e.message; }
       load();
     }
-    $(".ac-set").onclick = () => act(() => api("/api/shift/goal", { goal: $(".ac-goal").value }), () => { typed = false; return "✓ الوكيل استلم الهدف وقسّمه (شوف الخطة)"; });
-    $(".ac-def").onclick = () => act(() => api("/api/shift/goal", { goal: "" }), () => { typed = false; return "✓ هدف الوردية الكامل"; });
+    $(".ac-set").onclick = () => act(() => api("/api/shift/goal", { goal: $(".ac-goal").value }), () => { typed = false; return "✓ الوكيل استلم التعليمات وضافها لشغله"; });
+    $(".ac-def").onclick = () => act(() => api("/api/shift/goal", { goal: "" }), () => { typed = false; return "✓ رجع لشغل الوردية الكامل"; });
     $(".ac-wake").onclick = () => act(() => api("/api/shift/wake", {}), () => "✓ الوكيل بيراجع الوضع");
     $(".ac-rep").onclick = () => act(() => api("/api/shift/report", { period: "shift" }), (r) => { window.open(r.url, "_blank"); return "✓ " + r.file; });
     $(".ac-week").onclick = () => act(() => api("/api/shift/report", { period: "week" }), (r) => { window.open(r.url, "_blank"); return "✓ " + r.file; });
     $(".ac-auto").onchange = (e) => act(() => api("/api/judges/autopilot", { on: e.target.checked }), (r) => r.on ? "✓ المقهى بيشتغل يوم ورا يوم لحاله" : "التشغيل التلقائي طافي");
     el.addEventListener("click", (e) => {
       const b = e.target.closest("[data-d]"); if (!b) return;
-      const card = b.closest("[data-id]");
-      act(() => api(`/api/shift/approvals/${encodeURIComponent(card.dataset.id)}`, { decision: b.dataset.d, note: card.querySelector("input").value }),
-        () => (b.dataset.d === "approve" ? "✓ وافقت، الوكيل بيكمّل التنفيذ" : "✓ رفضت، الوكيل ما رح ينفذ"));
+      const card = b.closest("[data-id]"), note = card.querySelector("input").value, d = b.dataset.d;
+      const call = card.dataset.body === "po" ? () => api(`${card.dataset.url}/${d}`, { note })
+        : () => api(card.dataset.url, { decision: d, note });
+      act(call, () => (d === "approve" ? "✓ وافقت، الوكيل بيكمّل التنفيذ" : "✓ رفضت، الوكيل ما رح ينفذ"));
     });
     api("/api/judges/state").then((j) => { $(".ac-auto").checked = !!j.autopilot; }).catch(() => {});
     (function connect() {
@@ -184,7 +212,7 @@ window.AgentConsole = (() => {
       ws.onopen = () => setInterval(() => ws.readyState === 1 && ws.send("ping"), 20000);
       ws.onclose = () => setTimeout(connect, 2500);
     })();
-    load(); setInterval(load, 5000);
+    load(); setInterval(load, 5000); setInterval(loadView, 2500);
   }
   return { mount };
 })();

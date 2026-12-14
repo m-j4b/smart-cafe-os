@@ -13,6 +13,7 @@ If none is found, yolov8n.pt (COCO: person, cup, handbag...) is used. Without
 """
 import asyncio
 import json
+import re
 import os
 import threading
 import time
@@ -26,6 +27,14 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 
 DATA_DIR = Path(__file__).resolve().parents[1] / "data"
+
+# Views that are not CCTV (the guest's own eyes in "try it yourself", a free/debug camera): YOLO never runs on them
+NOT_CCTV = re.compile(r"pov|journey|first.?person|player|guest.?view|free.?cam|debug", re.I)
+
+
+def is_cctv(*names):
+    return not any(n and NOT_CCTV.search(str(n)) for n in names)
+
 
 # Camera groups shown as buttons (Arabic label -> Unity aliases, first one is the default)
 CAMERA_GROUPS = [
@@ -316,9 +325,22 @@ class VisionHub:
             det["boxes"] = keep
         return det
 
+    def cctv_flag(self, cam):
+        """Unity's own flag on each camera ("cctv": false = the guest's eyes, a free camera)."""
+        for c in (self.hello or {}).get("cameras", []) or []:
+            if c.get("camera") == cam or c.get("alias") == cam:
+                return c.get("cctv", True) is not False
+        return True
+
+    def cctv_active(self):
+        return self.active.get("cctv", True) is not False and self.cctv_flag(self.active.get("camera")) \
+            and is_cctv(self.active.get("camera"), self.active.get("alias"))
+
     def _on_det(self, det):
-        det = self._scope(det)
         cam = det.get("camera")
+        if not is_cctv(cam, self._alias(cam)) or not self.cctv_flag(cam) or (det.get("live") and not self.cctv_active()):
+            return                                    # never boxes on the guest's own view
+        det = self._scope(det)
         if cam:
             self.analysed[cam] = det
             self.tables.update(cam, det["boxes"])
@@ -386,7 +408,7 @@ def parse_analysis_frame(b: bytes):
     return None, b
 
 
-def make_vision_router(unity_fallback=None, data=None, on_table=None):
+def make_vision_router(unity_fallback=None, data=None, on_table=None, protected=None):
     """unity_fallback: async fn(dict) that sends a message on /ws/unity (used when Unity's vision socket is down).
     data: the data adapter; camera table states are written to it (table_vision.py).
     on_table: async fn(table, old, new, guests, info) called after the cameras changed a table."""
@@ -404,8 +426,11 @@ def make_vision_router(unity_fallback=None, data=None, on_table=None):
             try:
                 if data is not None and hub.tables.ready:
                     current = {t["table_id"]: t["state"] for t in data.get_tables()}
+                    keep = protected() if protected else set()
                     for t, new, guests, info in hub.tables.decide(current):
                         old = current.get(t)
+                        if t in keep and new != "Spill Alert":     # the judge's own guest sits here: only they leave
+                            continue
                         if data.vision_set_table(t, new, guests, **info) and on_table:
                             await on_table(t, old, new, guests, info)
                 if n % 2 == 0 and hub.viewers:
@@ -446,14 +471,18 @@ def make_vision_router(unity_fallback=None, data=None, on_table=None):
                     cam, jpg = parse_analysis_frame(m["bytes"])
                     if cam is not None:                 # background frame of any camera -> table logic only
                         hub.analysis_frames += 1
-                        hub.yolo.submit_analysis(hub.analysis_frames, cam, jpg)
+                        if is_cctv(cam, hub._alias(cam)) and hub.cctv_flag(cam):
+                            hub.yolo.submit_analysis(hub.analysis_frames, cam, jpg)
                         continue
                     hub.seq += 1; hub.frames += 1; hub._n += 1
                     if time.time() - hub._t0 >= 1:
                         hub.fps = hub._n / (time.time() - hub._t0); hub._n = 0; hub._t0 = time.time()
                     hub.last_jpg = jpg
                     await hub.broadcast_frame(jpg)
-                    hub.yolo.submit(hub.seq, hub.active.get("camera"), jpg)
+                    if hub.cctv_active():
+                        hub.yolo.submit(hub.seq, hub.active.get("camera"), jpg)
+                    else:
+                        hub.last_det = None           # the guest's POV: a picture only, no boxes
                 elif m.get("text"):
                     try:
                         msg = json.loads(m["text"])
@@ -465,17 +494,20 @@ def make_vision_router(unity_fallback=None, data=None, on_table=None):
                         print(f"[vision] table map from Unity: {info}")
                     if t == "hello":
                         hub.hello = {k: v for k, v in msg.items() if k != "table_rois"}
-                        hub.active = {"camera": msg.get("active"), "alias": msg.get("active_alias")}
+                        hub.active = {"camera": msg.get("active"), "alias": msg.get("active_alias"),
+                                      "cctv": msg.get("active_cctv", True)}
                         await hub.broadcast_text(json.dumps(hub.status(), ensure_ascii=False))
                     elif t == "camera_changed":
-                        hub.active = {"camera": msg.get("camera"), "alias": msg.get("alias")}
+                        hub.active = {"camera": msg.get("camera"), "alias": msg.get("alias"), "cctv": msg.get("cctv", True)}
                         await hub.broadcast_text(json.dumps(msg, ensure_ascii=False))
                     elif t == "frame" and msg.get("jpeg_b64"):        # JSON mode (sendAsJson in Unity)
                         import base64
                         jpg = base64.b64decode(msg["jpeg_b64"])
                         hub.seq += 1; hub.frames += 1; hub.last_jpg = jpg
                         await hub.broadcast_frame(jpg)
-                        hub.yolo.submit(hub.seq, msg.get("camera"), jpg)
+                        if msg.get("cctv", True) is not False and hub.cctv_flag(msg.get("camera")) \
+                                and is_cctv(msg.get("camera"), msg.get("alias"), hub.active.get("alias")):
+                            hub.yolo.submit(hub.seq, msg.get("camera"), jpg)
         except WebSocketDisconnect:
             pass
         finally:

@@ -163,7 +163,12 @@ class TableVision:
             state = current_states.get(t)
             self.last[t] = {"customers": cust, "staff": staff, "occupied_vote": f"{sum(vq)}/{len(vq)}",
                             "conf": round(conf, 2), "cameras": cams, "state": state, "cups": things["cup"],
-                            "bag": things["bag"], "ts": newest}
+                            "bag": things["bag"], "spill": sum(1 for x in oq if x["spill"]) * 2 > len(oq) if oq else False,
+                            "ts": newest}
+            spill_votes = sum(1 for x in oq if x["spill"])
+            if state not in ("Spill Alert", None) and len(oq) >= c["vote_frames"] and spill_votes * 2 > len(oq):
+                changes.append((t, "Spill Alert", cust, {"reason": "spill_seen"}))     # the camera sees a puddle
+                continue
             if state in LOCKED or state is None:
                 continue
             if occupied and state != "Occupied" and now - s["occ"] >= c["occupied_min_seconds"]:

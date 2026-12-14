@@ -54,7 +54,7 @@ def order_work(rng, menu_by_code, items, failed=None):
             continue
         st = station(m)
         for _ in range(int(it.get("qty") or 1)):
-            t = item_prep(rng, m)
+            t = item_prep(rng, m) + float(it.get("prep_extra") or 0)
             if failed is not None and make_fail(rng):
                 failed.append(it["item_code"])
                 t += item_prep(rng, m)

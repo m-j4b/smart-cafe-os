@@ -124,7 +124,8 @@ class StaffDesk:
         lines = [{"order_id": o["order_id"], "pickup_no": o.get("pickup_no"), "status": o["status"],
                   "prep_status": o.get("prep_status"), "total_jod": o["total_jod"],
                   "items": [{"name_ar": l.get("name_ar"), "name_en": l.get("name_en"), "qty": l["qty"],
-                             "line_total_jod": l.get("line_total_jod")} for l in o["items"]]} for o in orders]
+                             "line_total_jod": l.get("line_total_jod"), "mods_ar": l.get("mods_ar") or "",
+                             "auto": l.get("auto") or ""} for l in o["items"]]} for o in orders]
         confirmed = round(sum(o["total_jod"] for o in orders if o["status"] == "approved"), 2)
         pending = round(sum(o["total_jod"] for o in orders if o["status"] == "pending"), 2)
         return {"table_id": table_id, "orders": lines, "total_jod": confirmed, "pending_jod": pending,

@@ -56,6 +56,7 @@ class Sessions:
         self.ttl = float(hours or os.getenv("SESSION_HOURS", "3")) * 3600
         self._by_token: dict[str, dict] = {}
         self._lock = threading.Lock()
+        self.keep = lambda: set()            # tables whose session must stay (a judge's guest still sitting there)
 
     def create(self, table_id, via="nfc"):
         now = time.time()
@@ -91,5 +92,5 @@ class Sessions:
         old, new = e.get("old"), e.get("new")
         left = new in ("Needs Cleaning", "Left Behind") or (
             new == "Clean" and old == "Occupied" and e.get("by") != "camera")
-        if left:
+        if left and e.get("table_id") not in self.keep():
             self.end_table(e.get("table_id"))

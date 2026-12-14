@@ -12,6 +12,41 @@
 .up-it{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;padding:8px 10px;border-radius:12px;background:rgba(255,255,255,.6)}
 .up-it small{display:block;opacity:.75;font-size:12px}
 .up-it button{border:0;border-radius:999px;padding:8px 14px;font:700 14px/1 inherit;background:#5b3a29;color:#fff;cursor:pointer}
+.pref-box{background:var(--card);border-radius:16px;padding:8px 14px;margin:6px 0 4px}
+.pref-box summary{cursor:pointer;font-weight:700;padding:4px 0}
+.pref-box small{display:block;color:var(--muted);margin-top:6px}
+.pchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.pchip{border:1px solid var(--line);background:var(--card-3);border-radius:99px;padding:6px 14px;min-height:38px}
+.pchip.on{background:#16a34a;border-color:#16a34a;color:#fff;font-weight:700}
+.fitline{display:flex;align-items:center;gap:6px;color:var(--on-navy-muted);font-size:14px;margin:6px 2px}
+.tag.dash{background:transparent;border:1px dashed #94a3b8}
+.tag.adapt{background:#fff4d6;color:#8a5a00}
+.tag.no{background:#fde2e2;color:#9b1c24}
+.item.unfit{opacity:.55}
+.item .act{display:grid;gap:4px;justify-items:center}
+.inq{font-size:12px;color:#16a34a;font-weight:700}
+.cg{border:0;padding:0;margin:0 0 12px}
+.cg legend{font-weight:700;margin-bottom:6px}.cg legend small{color:var(--muted);font-weight:400}
+.copts{display:flex;flex-wrap:wrap;gap:8px}
+.copt{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:12px;padding:8px 12px;background:var(--card-3);cursor:pointer}
+.copt.on{border-color:var(--blue);background:#e8f0ff;font-weight:700}
+.copt.dim{opacity:.5}.copt em{font-style:normal;font-size:12px;color:#9b1c24}
+.copt small{color:var(--muted)}
+.cfoot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;flex-wrap:wrap}
+.cfoot b{font:800 24px var(--f-head)}
+.chat-fab{position:fixed;inset-inline-start:14px;bottom:calc(80px + env(safe-area-inset-bottom,0px));z-index:11;border:0;border-radius:99px;padding:12px 18px;background:#5b3a29;color:#fff;font-weight:700;box-shadow:0 6px 20px rgba(0,0,0,.3)}
+.chat{position:fixed;inset-inline:10px;bottom:calc(140px + env(safe-area-inset-bottom,0px));max-width:520px;margin:0 auto;z-index:12;background:var(--card);border-radius:20px;box-shadow:0 10px 40px rgba(0,0,0,.35);display:grid;grid-template-rows:auto 1fr auto auto;max-height:62vh}
+.chat header{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line)}
+.chat-log{overflow:auto;padding:10px;display:grid;gap:8px;align-content:start}
+.cmsg{padding:8px 12px;border-radius:14px;max-width:92%;font-size:15px}
+.cmsg.me{background:#e8f0ff;justify-self:start}.cmsg.bot{background:var(--card-3);justify-self:end}
+.citems{display:grid;gap:6px;margin-top:8px}
+.citem{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;background:var(--card);border-radius:12px;padding:8px}
+.citem small{color:var(--muted)}
+.chat-q{display:flex;gap:6px;flex-wrap:wrap;padding:0 10px 6px}
+.chat-q button{border:1px solid var(--line);border-radius:99px;background:var(--card-3);padding:4px 10px;font-size:13px}
+.chat form{display:flex;gap:6px;padding:8px 10px 12px}
+.chat input{flex:1;border:1px solid var(--line);border-radius:99px;padding:10px 14px;font:inherit}
 </style>
 </head>
 <body>
@@ -73,7 +108,9 @@
 
     <!-- menu -->
     <section id="v-menu" hidden>
-      <p class="muted" style="margin:0 0 6px">اختار اللي بدك ياه، وبعدها أكّد الطلب. بتستلمه من عند الكاشير لما يجهز.</p>
+      <p class="muted" style="margin:0 0 6px">اختار وخصّص اللي بدك ياه، وبعدها أكّد الطلب. النادل بيجيبه لطاولتك.</p>
+      <details class="pref-box" id="prefs"></details>
+      <label class="fitline"><input type="checkbox" id="fitonly"> أظهر بس اللي بيناسبني</label>
       <nav class="cats" id="cats" aria-label="أقسام المنيو"></nav>
       <div id="items"><p class="muted">بنحمّل المنيو…</p></div>
     </section>
@@ -99,7 +136,7 @@
       <ol class="steps" id="t-steps"></ol>
       <table class="lines" id="t-lines"></table>
       <div class="total"><span>المجموع</span><span class="num" id="t-total"></span></div>
-      <p class="muted" style="font-size:14px">الدفع والاستلام من عند الكاشير. خلّي هالصفحة مفتوحة، ورح نعطيك تنبيه لما طلبك يقرب يجهز.</p>
+      <p class="muted" style="font-size:14px">النادل بيجيبلك الطلب لطاولتك، والدفع عند طلب الحساب. خلّي هالصفحة مفتوحة، ورح نعطيك تنبيه لما يقرب يجهز.</p>
       <div class="row">
         <button class="ghost" id="new-order" type="button">طلب جديد</button>
       </div>
@@ -133,6 +170,33 @@
     </div>
   </div>
 
+  <!-- customise one item -->
+  <div class="sheet-bg" id="csheet" hidden>
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="c-title">
+      <h2 id="c-title" style="margin-bottom:0"></h2>
+      <p class="muted" id="c-sub" style="margin-top:2px"></p>
+      <div id="c-groups"></div>
+      <div id="c-allergy"></div>
+      <div class="cfoot">
+        <div class="stepper" role="group" aria-label="الكمية"><button type="button" id="c-minus">−</button><span class="num" id="c-qty">1</span><button type="button" id="c-plus">+</button></div>
+        <b class="num" id="c-price"></b>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <button class="primary" id="c-add" type="button">أضف للطلب</button>
+        <button class="ghost" id="c-cancel" type="button">إلغاء</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- menu assistant -->
+  <button type="button" class="chat-fab" id="chat-open">💬 اسأل عن المنيو</button>
+  <section class="chat" id="chat" hidden aria-label="مساعد المنيو">
+    <header><b>💬 مساعد المنيو</b><button type="button" class="ghost" id="chat-close" style="min-height:34px">✕</button></header>
+    <div class="chat-log" id="chat-log"><div class="cmsg bot">أهلاً! احكيلي شو نفسك فيه وبقترحلك من المنيو. مثلاً: «بدي إشي فيه شوكولاتة» أو «إشي بارد بدون حليب».</div></div>
+    <div class="chat-q"><button type="button" data-ask="بدي إشي فيه شوكولاتة">🍫 شوكولاتة</button><button type="button" data-ask="بدي إشي بارد">🧊 إشي بارد</button><button type="button" data-ask="جوعان بدي أكل">🥪 أكل</button><button type="button" data-ask="شو بتنصح؟">⭐ شو بتنصح؟</button></div>
+    <form id="chat-form"><input id="chat-in" maxlength="200" placeholder="اكتب سؤالك…" autocomplete="off"><button class="primary" type="submit" style="min-height:42px;padding:0 18px">إرسال</button></form>
+  </section>
+
   <!-- open tab -->
   <div class="sheet-bg" id="tabsheet" hidden>
     <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="tab-title">
@@ -158,6 +222,6 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script src="/static/api.js?v=9"></script>
-  <script src="/static/order.js?v=10"></script>
+  <script src="/static/order.js?v=13"></script>
 </body>
 </html>

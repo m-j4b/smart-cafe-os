@@ -26,6 +26,10 @@ MENU = ["cappuccino_m_hot", "latte_m_hot", "americano_m_hot", "espresso_double_h
         "club_sandwich_std_warm", "halloumi_sandwich_std_warm", "cheesecake_std_cold", "chocolate_cake_std_room",
         "kunafa_nabulsia_std_warm"]
 
+# ingredients the guest can choose on the digital menu (milk alternatives, extras): they need stock too
+MOD_INGS = {"milk_skimmed", "milk_lactose_free", "oat_milk", "almond_milk", "soy_milk", "coconut_milk", "caramel_sauce",
+            "ice_cream_vanilla"}
+
 # supplier_id: name_ar, name_en, supplies, delivery days, time, lead days, min order, standing, emergency, fee, eta min, on-time
 SUPPLIERS = [
     ("S01", "ألبان الواحة", "Al-Waha Dairy", "حليب، لبن، كريمة، أجبان", "Sun,Tue,Thu", "08:30", 1, 25, "no", "yes", 5, 75, 0.96),
@@ -74,7 +78,7 @@ def main():
     names = {r[0]: r[1] for r in src["Menu"].iter_rows(min_row=2, values_only=True) if r[0]}
     recipes = [(r[0], r[1], r[2], r[3]) for r in src["Recipes"].iter_rows(min_row=2, values_only=True)
                if r[0] in MENU and r[1]]
-    used = {r[1] for r in recipes}
+    used = {r[1] for r in recipes} | MOD_INGS
     ings = []
     for r in src["Ingredients"].iter_rows(min_row=2, values_only=True):
         if r[0] not in used:

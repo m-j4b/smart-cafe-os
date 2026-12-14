@@ -14,21 +14,31 @@ import os
 import threading
 import time
 
+# Few colours, each with one meaning a guest or a waiter learns in a second (the reason stays in "ar"/"why"):
+#   green = free and clean · soft white = guests seated, all fine · blue = this table needs a staff member
+#   yellow = needs cleaning · purple = reserved / waiting group · red = problem (spill, lost item, wrong order) · off = closed
 # key: (Arabic, rgb, pattern, priority). pattern: solid | blink (1 Hz) | fast (3 Hz) | pulse (breathing)
+RED, BLUE, YELLOW, PURPLE, WHITE, GREEN = (255, 0, 0), (0, 110, 255), (255, 190, 0), (150, 0, 255), (90, 80, 60), (0, 200, 60)
 STATES = {
-    "spill":      ("انسكاب: انتبه للأرض", (255, 0, 0), "fast", 100),
-    "problem":    ("مشكلة بالطلب: الوكيل بيعالجها", (255, 40, 0), "blink", 90),
-    "call":       ("الزبون نادى موظف", (0, 200, 255), "blink", 80),
-    "bill":       ("بدهم الحساب", (255, 0, 160), "blink", 75),
-    "lost":       ("غرض منسي", (160, 0, 255), "blink", 70),
-    "ready":      ("الطلب جاهز للتسليم", (255, 210, 0), "pulse", 60),
-    "dirty":      ("بدها تنظيف", (255, 80, 0), "solid", 50),
-    "paged":      ("طاولة المجموعة اللي رنّ بيجرها", (0, 60, 255), "blink", 45),
-    "reserved":   ("محجوزة", (0, 60, 255), "solid", 40),
-    "occupied":   ("عليها زباين", (255, 255, 255), "solid", 20),
-    "free":       ("فاضية ونظيفة", (0, 200, 60), "solid", 10),
-    "off":        ("الكافيه مسكّر: اللمبة طافية", (0, 0, 0), "solid", 0),
+    "spill":      ("انسكاب: الموظف جاي بالممسحة", RED, "fast", 100),
+    "problem":    ("مشكلة بالطلب: الوكيل بيعالجها", RED, "blink", 90),
+    "call":       ("محتاجة موظف: الزبون نادى", BLUE, "blink", 80),
+    "bill":       ("محتاجة موظف: بدهم الحساب", BLUE, "blink", 75),
+    "lost":       ("غرض منسي على الطاولة", RED, "blink", 70),
+    "ready":      ("محتاجة موظف: الطلب جاهز للتسليم", BLUE, "blink", 60),
+    "dirty":      ("بدها تنظيف", YELLOW, "solid", 50),
+    "paged":      ("محجوزة للمجموعة اللي رنّ بيجرها", PURPLE, "blink", 45),
+    "reserved":   ("محجوزة", PURPLE, "solid", 40),
+    "occupied":   ("عليها زباين وكل شي تمام", WHITE, "solid", 20),
+    "free":       ("فاضية ونظيفة", GREEN, "solid", 10),
+    "off":        ("الكافيه مسكّر", (0, 0, 0), "solid", 0),
 }
+# the legend people see: one line per colour
+GROUPS = [("free", "أخضر", "فاضية ونظيفة، تفضّل اقعد"), ("occupied", "أبيض خافت", "عليها زباين وكل شي تمام"),
+          ("call", "أزرق بيومض", "محتاجة موظف (نداء، حساب، طلب جاهز)"), ("dirty", "أصفر", "بدها تنظيف"),
+          ("reserved", "بنفسجي", "محجوزة أو بانتظار مجموعة"), ("spill", "أحمر بيومض", "مشكلة: انسكاب، غرض منسي، طلب غلط"),
+          ("off", "طافية", "الكافيه مسكّر")]
+HOLD_S = 4.0          # a lamp keeps a state at least this long before it drops to a calmer one (no flicker)
 PATTERN_CODE = {"solid": 0, "blink": 1, "fast": 2, "pulse": 3}
 
 
@@ -37,8 +47,7 @@ def hexrgb(rgb):
 
 
 def legend():
-    return [{"state": k, "ar": v[0], "hex": hexrgb(v[1]), "pattern": v[2]} for k, v in
-            sorted(STATES.items(), key=lambda kv: -kv[1][3])]
+    return [{"state": k, "color_ar": c, "ar": f"{c}: {txt}", "hex": hexrgb(STATES[k][1]), "pattern": "solid"} for k, c, txt in GROUPS]
 
 
 class Arduino:
@@ -160,6 +169,16 @@ class Lamps:
     def tick(self):
         """Called every second: send only what changed."""
         new = self.compute()
+        now = time.time()
+        for tid, l in new.items():          # hold a more urgent state a few seconds: no flicker between colours
+            old = self.current.get(tid)
+            if old and not l["test"] and not old["test"] and old["state"] != l["state"] and l["state"] != "off" \
+                    and STATES[l["state"]][3] < STATES[old["state"]][3] and now - old.get("since", now) < HOLD_S:
+                new[tid] = old
+            elif not old or old["state"] != l["state"]:
+                l["since"] = now
+            else:
+                l["since"] = old.get("since", now)
         changed = [l for tid, l in new.items() if (self.current.get(tid) or {}).get("state") != l["state"]
                    or (self.current.get(tid) or {}).get("test") != l["test"]]
         self.current = new

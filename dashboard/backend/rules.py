@@ -20,6 +20,8 @@ def order_totals(order, menu_by_code):
     for it in order["items"]:
         m = menu_by_code.get(it["item_code"])
         price = (m.get("offer_price_jod") if m.get("offer_pct") else m["price_jod"]) if m else 0.0
+        if it.get("unit_price") is not None:
+            price = it["unit_price"]             # priced with the guest's choices (size, milk, extras)
         lines.append({
             "item_code": it["item_code"],
             "name_en": m["name_en"] if m else it["item_code"],
@@ -27,7 +29,10 @@ def order_totals(order, menu_by_code):
             "qty": it["qty"],
             "unit_price_jod": price,
             "line_total_jod": round(price * it["qty"], 3),
-            "allergens": m["allergens"] if m else [],
+            "allergens": it["allergens"] if it.get("allergens") is not None else (m["allergens"] if m else []),
+            "mods_ar": it.get("mods_ar") or "",
+            "mods": it.get("mods") or [],
+            "auto": it.get("auto") or "",
         })
     subtotal = round(sum(l["line_total_jod"] for l in lines), 3)
     discount = order.get("discount_pct", 0) or 0

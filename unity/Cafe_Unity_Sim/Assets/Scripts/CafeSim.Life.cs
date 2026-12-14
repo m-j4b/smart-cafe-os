@@ -1,4 +1,4 @@
-// CafeSim.Life.cs — جزء من CafeSim: شغل الباريستا الفعلي، مهام الموظفين وقت الهدوء (بقرار الوكيل)،
+﻿// CafeSim.Life.cs — جزء من CafeSim: شغل الباريستا الفعلي، مهام الموظفين وقت الهدوء (بقرار الوكيل)،
 // تنظيف وانسكاب واقعي، وزباين جايين بسيارة على الباركينق.
 //
 // مهام الوكيل الجديدة (نفس شكل agent_action):
@@ -245,12 +245,13 @@ public partial class CafeSim
         var stand = p + (p - t.transform.position).With(y: 0).normalized * 0.75f;
         yield return c.GoTo(stand);
         var sign = Prop.WetFloorSign(stand + Right * 0.5f);
+        if (t.spill) StartCoroutine(ShrinkAway(t.spill, 3.3f));          // البقعة بتصغر وهو بيمسح
         yield return c.MopAt(p, 3.5f);
         if (t.spill) Destroy(t.spill);
         foreach (var d in spillDrops.Where(d => d)) Destroy(d);
         spillDrops.Clear();
         t.spill = null;
-        var cup = t.items.FirstOrDefault(i => i && i.transform.eulerAngles.x > 45 && i.transform.eulerAngles.x < 135);
+        var cup = t.items.FirstOrDefault(i => i && (i.name.Contains("KnockedCup") || (i.transform.eulerAngles.x > 45 && i.transform.eulerAngles.x < 135)));
         if (cup) { t.items.Remove(cup); c.Carry(cup, false); }
         yield return c.GoTo(t.ServicePos);
         yield return c.WipeAt(t.TopCenter, 2f);
@@ -258,6 +259,125 @@ public partial class CafeSim
         Ev("spill_cleaned", t.id, dayCmdId, null);
         Destroy(sign, 10f);
         if (cup) { c.DropCarry(); }
+    }
+
+    // ================================================================ انسكاب واقعي (موديلات بليندر: Resources/SpillPuddle + KnockedCup)
+    static readonly Dictionary<string, GameObject> resCache = new Dictionary<string, GameObject>();
+    GameObject SpillModel(string res, string name)
+    {
+        if (!resCache.TryGetValue(res, out var pf)) resCache[res] = pf = Resources.Load<GameObject>(res);
+        GameObject g;
+        if (pf)
+        {
+            g = Instantiate(pf);
+            foreach (var col in g.GetComponentsInChildren<Collider>()) Destroy(col);
+            foreach (var r in g.GetComponentsInChildren<Renderer>())
+                foreach (var m in r.materials)
+                    if (m.name.Contains("Coffee") && m.HasProperty("_Glossiness")) { m.SetFloat("_Glossiness", 0.93f); if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", 0.05f); }   // القهوة لامعة
+        }
+        else g = Prim(PrimitiveType.Cylinder, res == "SpillPuddle" ? new Vector3(0.6f, 0.003f, 0.45f) : new Vector3(0.08f, 0.06f, 0.08f), new Color(0.3f, 0.17f, 0.06f), name);
+        g.name = name;
+        return g;
+    }
+
+    IEnumerator ShrinkAway(GameObject g, float seconds)
+    {
+        if (!g) yield break;
+        var s0 = g.transform.localScale;
+        for (float k = 0; k < 1 && g; k += Time.deltaTime / seconds) { g.transform.localScale = Vector3.Lerp(s0, s0 * 0.05f, k * k); yield return null; }
+    }
+
+    // انسكاب عالأرض بعيد عن الطاولات (ممر، قدّام الشباك، المدخل): الكاميرات بتشوفه، الوكيل بيقرر مين يمسحه
+    //   Unity → {"event":"spill_detected","spill_id":"SP3","table":null,"area":"aisle","location_ar":"الممر","x":..,"z":..,"severity":"medium","camera":"table_cam"}
+    //   الوكيل → {"type":"agent_action","action":"clean_spill","spill_id":"SP3","staff_id":"H2"}   → Unity: spill_cleaned {spill_id}
+    public class FloorSpill { public string id, area, cmd; public GameObject puddle, cup, sign; public Vector3 pos; public bool cleaning; }
+    readonly Dictionary<string, FloorSpill> floorSpills = new Dictionary<string, FloorSpill>();
+    int spillSeq;
+
+    FloorSpill MakeFloorSpill(string area, string cmd)
+    {
+        if (floorSpills.Count >= 3) return null;
+        var opts = new List<(string area, string ar, Vector3 p, string cam)>();
+        foreach (var l in lanes) if (l) opts.Add(("aisle", "الممر بين الطاولات", l.position, "table_cam"));
+        opts.Add(("counter", "قدّام شباك الطلبات", PassHallSide - Fwd * 0.9f, "counter_cam"));
+        opts.Add(("entrance", "عند المدخل", (Door + InDir * 1.6f).With(y: floorY), "door_cam"));
+        var pick = opts.Where(o => area == null || o.area == area).OrderBy(_ => Random.value).FirstOrDefault();
+        if (pick.ar == null) return null;
+        var pos = (pick.p + new Vector3(Random.Range(-0.4f, 0.4f), 0, Random.Range(-0.4f, 0.4f))).With(y: floorY + 0.003f);
+        var s = new FloorSpill { id = "SP" + (++spillSeq), area = pick.area, pos = pos, cmd = cmd ?? dayCmdId };
+        s.puddle = SpillModel("SpillPuddle", "FloorSpill_" + s.id);
+        s.puddle.transform.position = pos; s.puddle.transform.rotation = Quaternion.Euler(0, Random.Range(0, 360f), 0);
+        s.puddle.transform.localScale *= Random.Range(0.7f, 1.25f);
+        if (Random.value < 0.7f)
+        {   // الكاسة اللي وقعت من زبون/صينية
+            s.cup = SpillModel("KnockedCup", "FloorSpill_" + s.id + "_Cup");
+            var off = Quaternion.Euler(0, Random.Range(0, 360f), 0) * Vector3.forward * 0.35f;
+            s.cup.transform.position = pos + off; s.cup.transform.rotation = Quaternion.LookRotation(-off.normalized);
+        }
+        floorSpills[s.id] = s;
+        Ev("spill_detected", null, s.cmd, new J().S("spill_id", s.id).S("area", s.area).S("location_ar", pick.ar)
+            .N("x", Mathf.Round(pos.x * 100) / 100f).N("z", Mathf.Round(pos.z * 100) / 100f)
+            .S("object", s.cup ? "coffee cup" : "liquid").S("severity", s.puddle.transform.localScale.x > 1.05f ? "high" : "medium").N("conf", 0.9f).S("camera", pick.cam));
+        StartCoroutine(FloorSpillFallback(s));
+        return s;
+    }
+
+    FloorSpill NearestFloorSpill(CafeTable t)
+    {
+        var free = floorSpills.Values.Where(s => !s.cleaning).ToList();
+        if (free.Count == 0) return null;
+        return t ? free.OrderBy(s => Vector3.Distance(s.pos, t.transform.position)).First() : free.First();
+    }
+
+    void CleanFloorSpill(FloorSpill s, ServerMsg m)
+    {
+        if (s == null || s.cleaning) return;
+        s.cleaning = true;
+        var c = m != null ? PickStaff(m, StaffRole.Cleaner, StaffRole.Waiter) : Staff(StaffRole.Cleaner, StaffRole.Waiter);
+        if (c) c.EnqueueUrgent(FloorSpillTask(c, s));
+    }
+
+    // يافطة "أرض مبلولة" أول، بعدين الممسحة (البقعة بتصغر)، بيشيل الكاسة، وبيشيل اليافطة بعد ما تنشف
+    IEnumerator FloorSpillTask(StaffAgent c, FloorSpill s)
+    {
+        var dir = (c.transform.position - s.pos).With(y: 0); if (dir.sqrMagnitude < 0.01f) dir = -Fwd;
+        var stand = s.pos + dir.normalized * 0.8f;
+        yield return c.GoTo(stand);
+        c.walker.FaceNow(s.pos);
+        s.sign = Prop.WetFloorSign(s.pos + Vector3.Cross(Vector3.up, dir.normalized) * 0.7f);
+        Ev("task_started", null, s.cmd, new J().S("action", "clean_spill").S("spill_id", s.id).S("staff_id", c.staffId));
+        if (s.cup) { c.Carry(s.cup, false); s.cup = null; }
+        StartCoroutine(ShrinkAway(s.puddle, 4.5f));
+        yield return c.MopAt(s.pos, 4.8f);
+        if (s.puddle) Destroy(s.puddle);
+        c.DropCarry();
+        floorSpills.Remove(s.id);
+        Ev("spill_cleaned", null, s.cmd, new J().S("spill_id", s.id).S("area", s.area).S("staff_id", c.staffId).S("camera", "table_cam"));
+        var sign = s.sign; s.sign = null;
+        if (sign) Destroy(sign, 20f);                                     // اليافطة بتضل لحد ما الأرض تنشف
+    }
+
+    IEnumerator FloorSpillFallback(FloorSpill s)
+    {
+        float t0 = Time.unscaledTime;
+        while (floorSpills.ContainsKey(s.id) && !s.cleaning && Time.unscaledTime - t0 < fallbackCleanSeconds * 1.5f) yield return null;
+        if (floorSpills.ContainsKey(s.id) && !s.cleaning) CleanFloorSpill(s, null);   // الوكيل ما قرر: أقرب موظف صالة
+    }
+
+    // انسكابات عشوائية باليوم: تقريباً وحدة كل ساعتين-ثلاث (أكثر بالذروة لما الصالة مليانة)
+    IEnumerator RandomSpillLoop()
+    {
+        float lastClock = clockMin;
+        while (true)
+        {
+            yield return new WaitForSeconds(1f);
+            if (!dayRunning || dayPaused || !randomIncidents) { lastClock = clockMin; continue; }
+            float dMin = clockMin - lastClock; lastClock = clockMin;
+            if (dMin <= 0) continue;
+            int busy = tables.Count(t => t && t.guests.Count > 0);
+            float perMin = 1f / 150f * (0.5f + busy / 7f);
+            if (Random.value < perMin * dMin) MakeFloorSpill(null, dayCmdId);
+        }
     }
 
     readonly List<GameObject> spillDrops = new List<GameObject>();
@@ -307,10 +427,69 @@ public partial class CafeSim
 
     IEnumerator WalkGroup(List<CustomerAgent> group, Vector3[] path)
     {
-        int done = 0;
-        foreach (var g in group) if (g) StartCoroutine(Then(g.walker.Follow(path.Select(p => p + Random.insideUnitSphere.With(y: 0) * 0.25f).ToArray()), () => done++));
+        // ورا بعض (مش كتلة وحدة): كل واحد بيبلش بعد اللي قدّامه بشوي، وكل واحد بمسار جنب الثاني بسنتيمترات
+        int done = 0, i = 0;
+        foreach (var g in group)
+        {
+            if (!g) continue;
+            float side = ((i % 2 == 0) ? 1 : -1) * 0.18f * ((i + 1) / 2);
+            // آخر نقطة: طابور ورا بعض (كل واحد 55 سم ورا اللي قدّامه) بدل ما يوقفوا كلهم بنفس النقطة
+            Vector3 lastDir = path.Length > 1 ? (path[path.Length - 1] - path[path.Length - 2]).With(y: 0).normalized : Vector3.zero;
+            int idx = i;
+            var pts = path.Select((p, k) => k == path.Length - 1 ? p - lastDir * 0.55f * idx : p + Vector3.right * side).ToArray();
+            StartCoroutine(Then(Delayed(i * 0.75f, g.walker.Follow(pts)), () => done++));
+            i++;
+        }
         float until = Time.time + 60f;
         while (done < group.Count(g => g) && Time.time < until) yield return null;
+    }
+
+    static IEnumerator Delayed(float seconds, IEnumerator co) { if (seconds > 0) yield return new WaitForSeconds(seconds); yield return co; }
+
+    // زباين ماشيين: بيطلعوا من طرف الرصيف (مش من نص الباب) ورا بعض
+    List<CustomerAgent> SpawnOnSidewalk(int n, bool childLast = false)
+    {
+        var list = new List<CustomerAgent>();
+        bool fromWest = Random.value < 0.5f;
+        for (int i = 0; i < n; i++)
+        {
+            Vector3 p = CityLife.I && CityLife.I.Ready
+                ? B((fromWest ? 2.2f - i * 0.8f : 11.8f + i * 0.8f), -4.75f + Random.Range(-0.15f, 0.15f))
+                : Door - InDir * (3f + i * 0.8f);
+            list.Add(SpawnCustomer(p.With(y: floorY), false, childLast && i == n - 1));
+        }
+        return list;
+    }
+
+    IEnumerator WalkToDoor(List<CustomerAgent> group)
+    {
+        if (CityLife.I && CityLife.I.Ready) yield return WalkGroup(group, new[] { B(7f, -4.75f), B(7f, -1.6f), (Door - InDir * 0.6f).With(y: floorY) });
+    }
+
+    // الباب: مجموعة وحدة بتفوت بنفس الوقت، والباقي بيستنوا دورهم بطابور برّا
+    int doorUsers;
+    IEnumerator DoorTurn(int people)
+    {
+        float until = Time.time + 45f;
+        while (doorUsers >= 1 && Time.time < until) yield return null;
+        doorUsers++;
+        StartCoroutine(DoorRelease(people * 0.9f + 2.5f));
+    }
+    IEnumerator DoorRelease(float s) { yield return new WaitForSeconds(s); doorUsers = Mathf.Max(0, doorUsers - 1); }
+
+    // طابور الانتظار (الصالة فل): خط واحد عالرصيف جنب الباب، كل شخص 60 سم ورا اللي قدّامه
+    public Vector3 LineSpot(int n) => CityLife.I && CityLife.I.Ready
+        ? B(7.7f + 0.6f * n, -3.95f)
+        : (Door - InDir * (1.6f + 0.6f * n)).With(y: floorY);
+
+    // بيقعدوا ورا بعض: كل واحد بيمشي بعد اللي قدّامه بثانية تقريباً، فما بيتكدّسوا بالباب
+    IEnumerator SitStaggered(List<CustomerAgent> group, CafeTable t)
+    {
+        if (group.Any(g => g && Outside(g.transform.position))) yield return DoorTurn(group.Count(g => g));
+        int done = 0, i = 0, n = group.Count(g => g);
+        foreach (var g in group) if (g) StartCoroutine(Then(Delayed(i++ * 0.9f, g.GoSit(t)), () => done++));
+        float until = Time.time + 90f;
+        while (done < n && Time.time < until) yield return null;
     }
 
     IEnumerator CarDeparture(GameObject car, Transform bay, List<CustomerAgent> group)

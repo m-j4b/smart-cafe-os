@@ -1,4 +1,4 @@
-// CafeSim.Journey.cs — جزء من CafeSim (unity_sim/journey_contract.md):
+﻿// CafeSim.Journey.cs — جزء من CafeSim (unity_sim/journey_contract.md):
 //  1) رحلة "جرّب بنفسك": {"type":"journey","action":"start|view|enter|sit|nfc|leave", ...}
 //     الزبون ما بيمشي لحاله: بيستنى كل خطوة من الداشبورد. الكاميرا: pov (journey_pov) أو cctv (أقرب كاميرا شايفته وبتلحقه).
 //     بعد كل خطوة: event journey_step_done {journey_id, action}
@@ -32,6 +32,14 @@ public partial class CafeSim
 
     bool IsJourneyTable(CafeTable t) => t && journeys.Values.Any(j => j.table == t && !j.gone);
 
+    // طلب "جرّب بنفسك": الوكيل بيقرر وقت التحضير ويبعت deliver_order. إذا ما وصل شي خلال وقت معقول، Unity بيحضّر ويوصّل لحاله
+    IEnumerator JourneyOrderFallback(CafeTable t)
+    {
+        float t0 = Time.unscaledTime;
+        while (waitingOrder.ContainsKey(t.id) && Time.unscaledTime - t0 < Mathf.Max(90f, fallbackServeSeconds)) yield return null;
+        if (waitingOrder.ContainsKey(t.id) && IsJourneyTable(t)) DeliverOrder(t, "local");
+    }
+
     void HandleJourney(string raw)
     {
         JourneyMsg m = null;
@@ -41,6 +49,7 @@ public partial class CafeSim
             try { var s = JsonUtility.FromJson<ServerMsg>(raw); m = new JourneyMsg { type = s.type, action = s.action, table = s.table, command_id = s.command_id, persona = s.persona?.id, guests = s.persona != null ? s.persona.guests : 1, journey_id = s.id }; } catch { }
         }
         if (m == null || string.IsNullOrEmpty(m.action)) return;
+        m.raw = raw;
         if (!string.IsNullOrEmpty(m.command_id) && net) net.Ack(m.command_id);
         string key = string.IsNullOrEmpty(m.journey_id) ? (lastJourney != null ? lastJourney.id : "J") : m.journey_id;
 
@@ -103,6 +112,22 @@ public partial class CafeSim
                 case "sit": yield return JourneySit(j, m.table); break;
                 case "nfc": yield return JourneyNfc(j); break;
                 case "leave": yield return JourneyLeave(j, m.forget); break;
+                // أزرار "جرّب بنفسك" بعد ما يقعد: الزبون بيعمل الحركة، والخادم/الوكيل بيبعت النادل (وإذا ما بعت، Unity بيبعته)
+                case "call": case "call_waiter": case "call_staff":
+                    if (j.table) { var ld = j.Leader; if (ld) StartCoroutine(ld.RaiseHand(2.5f)); StartCoroutine(CallFallback(j.table)); }
+                    break;
+                case "order": case "place_order": case "confirm_order":
+                    if (j.table)
+                    {
+                        var sm = JsonUtility.FromJson<ServerMsg>(m.raw ?? "{}");
+                        if (sm?.items != null && sm.items.Length > 0) tableOrders[j.table.id] = sm.items.ToList();
+                        waitingOrder[j.table.id] = Time.unscaledTime;
+                        StartCoroutine(JourneyOrderFallback(j.table));
+                    }
+                    break;
+                case "bill": case "request_bill": case "pay":
+                    if (j.table) { var ld = j.Leader; if (ld) StartCoroutine(ld.RaiseHand(1.5f)); }
+                    break;
                 default: Debug.Log("[Cafe] journey: unknown action " + m.action); break;
             }
             StepDone(j, m);
@@ -166,13 +191,12 @@ public partial class CafeSim
         if (j.table == t && j.seated) yield break;
         if (j.seated) foreach (var g in j.group) if (g) { g.Stand(); if (j.table) j.table.guests.Remove(g); }   // غيّر طاولته
         if (!t.IsFree && !IsJourneyTable(t)) ClearTableSilently(t);
-        j.table = t; t.SetState(TableState.Reserved); relocatedTo.Remove(t.id);
+        j.table = t; t.SetState(TableState.Reserved); relocatedTo.Remove(t.id); waterServed.Remove(t.id);
         foreach (var g in j.group) if (g) g.table = t;
-        int done = 0, n = j.group.Count(g => g);
-        foreach (var g in j.group) if (g) StartCoroutine(Then(g.GoSit(t), () => done++));
-        float until = Time.time + 60f;
-        while (done < n && Time.time < until) yield return null;
+        int n = j.group.Count(g => g);
+        yield return SitStaggered(j.group, t);
         t.SetState(TableState.Occupied);
+        ServeWater(t, n, j.cmd);
         j.seated = true;
         Ev("guest_seated", t.id, j.cmd, new J().N("guests", n).Arr("needs", new string[0]).S("persona", j.persona).S("camera", "table_cam").S("journey_id", j.id));
     }
@@ -270,6 +294,91 @@ public partial class CafeSim
             rig.SwitchTo(CameraRig.PovName);
         }
         else { if (j.follow != null) StopCoroutine(j.follow); j.follow = StartCoroutine(FollowCctv(j)); }
+    }
+
+    // ================================================================ 7) عبوة المياه: أول ما يقعدوا النادل بيجيب عبوة (سعر فتح الطاولة)
+    //   Unity → {"type":"event","event":"water_served","table":"T3","item_code":"water_bottle","qty":1,"guests":2,"staff_id":"H1"}
+    //   الخادم بيخصمها من المخزون وبيضيفها عالفاتورة. إذا الخادم بعت agent_action "serve_water" ما بنكرر.
+    readonly HashSet<string> waterServed = new HashSet<string>();
+    static GameObject bottlePrefab; static bool bottleLoaded;
+
+    public static GameObject MakeWaterBottle()
+    {
+        if (!bottleLoaded) { bottlePrefab = Resources.Load<GameObject>("WaterBottle"); bottleLoaded = true; }
+        GameObject b;
+        if (bottlePrefab) { b = Instantiate(bottlePrefab); foreach (var c in b.GetComponentsInChildren<Collider>()) Destroy(c); }
+        else
+        {   // احتياط لو الموديل مش موجود
+            b = new GameObject("WaterBottle");
+            var body = GameObject.CreatePrimitive(PrimitiveType.Cylinder); Destroy(body.GetComponent<Collider>());
+            body.transform.SetParent(b.transform, false); body.transform.localScale = new Vector3(0.065f, 0.1f, 0.065f); body.transform.localPosition = Vector3.up * 0.1f;
+            body.GetComponent<Renderer>().material = MakeMat(new Color(0.75f, 0.9f, 1f));
+        }
+        b.name = "WaterBottle";
+        return b;
+    }
+
+    void ServeWater(CafeTable t, int guests, string cmd)
+    {
+        if (!t || waterServed.Contains(t.id)) return;
+        if (net && net.Connected) return;                            // الخادم بيقرر: بيبعت serve_water (وبيحسبها عالفاتورة)
+        waterServed.Add(t.id);
+        var w = Staff(StaffRole.Waiter);
+        if (w) w.EnqueueUrgent(WaterTask(w, t, Mathf.Clamp(Mathf.CeilToInt(guests / 3f), 1, 3), guests, cmd));
+    }
+
+    IEnumerator WaterTask(StaffAgent w, CafeTable t, int qty, int guests, string cmd)
+    {
+        yield return w.GoTo(PassSlot(w));                             // من التلاجة/الشباك
+        w.walker.FaceNow(PassTop.With(y: floorY));
+        yield return new WaitForSeconds(0.6f);
+        var bottles = new List<GameObject>();
+        for (int i = 0; i < qty; i++) { var b = MakeWaterBottle(); w.Carry(b); b.transform.localPosition = new Vector3((i - (qty - 1) / 2f) * 0.1f, 0, 0); bottles.Add(b); }
+        if (t.guests.Count(g => g && !g.leaving) == 0) { foreach (var b in bottles) Destroy(b); w.DropCarry(); waterServed.Remove(t.id); yield break; }
+        yield return w.GoTo(t.ServicePos);
+        w.walker.FaceNow(t.transform.position);
+        for (int i = 0; i < bottles.Count; i++)
+        {
+            var at = Vector3.Lerp(t.TopCenter, t.ItemPos(i * 2), 0.35f).With(y: t.TopCenter.y + 0.005f);
+            w.PutDown(bottles[i], at); t.items.Add(bottles[i]);
+            yield return new WaitForSeconds(0.3f);
+        }
+        if (w.anim) w.anim.carrying = false;
+        Ev("water_served", t.id, cmd, new J().S("item_code", "water_bottle").N("qty", qty).N("guests", guests).S("staff_id", w.staffId).S("camera", "table_cam"));
+    }
+
+    // ================================================================ 8) "استدعي النادل": النادل فعلاً بيمشي للطاولة (حتى لو بنص شغلة)
+    IEnumerator AnswerCallTask(StaffAgent w, CafeTable t)
+    {
+        callPending.Remove(t.id);
+        yield return w.GoTo(t.ServicePos);
+        w.walker.FaceNow(t.transform.position);
+        Ev("call_answered", t.id, dayCmdId, new J().S("staff_id", w.staffId).S("camera", "table_cam"));
+        var guest = t.guests.FirstOrDefault(g => g && !g.leaving);
+        if (guest) StartCoroutine(guest.RaiseHand(0.8f));
+        if (w.anim) w.anim.reach = true;
+        yield return new WaitForSeconds(1.2f);
+        if (w.anim) { w.anim.reach = false; w.anim.raiseHand = true; }      // بيسمع وبيأشر
+        yield return new WaitForSeconds(1.5f);
+        if (w.anim) w.anim.raiseHand = false;
+    }
+
+    public void ChoreInterrupted(StaffAgent s)
+    {
+        var ch = s.CurrentChore;
+        Ev("task_stopped", null, dayCmdId, new J().S("task_id", ch?.task_id).S("action", ch?.action).S("staff_id", s.staffId).S("reason", "guest_needs_service"));
+    }
+
+    // لو الخادم ما بعت answer_call خلال 12 ثانية (مثلاً مش متصل)، أقرب نادل بيروح لحاله
+    readonly HashSet<string> callPending = new HashSet<string>();
+    IEnumerator CallFallback(CafeTable t)
+    {
+        callPending.Add(t.id);
+        float t0 = Time.unscaledTime;
+        while (callPending.Contains(t.id) && Time.unscaledTime - t0 < 12f) yield return null;
+        if (!callPending.Contains(t.id)) yield break;
+        var w = Staff(StaffRole.Waiter);
+        if (w) w.EnqueueUrgent(AnswerCallTask(w, t));
     }
 
     // ================================================================ 6) زبون لحاله على طاولة كبيرة: النادل بيحكي معه وبينقله لطاولة أصغر
@@ -427,12 +536,15 @@ public partial class CafeSim
 
     // ================================================================ لمبات الطاولات (lamp_contract.md)
     bool lampMsgsSeen;
+    float lastLampMsgAt = -999f;
+    public bool LampsFromServer => net && net.Connected && Time.unscaledTime - lastLampMsgAt < 30f;
+
     void HandleLamps(string type, string raw)
     {
         LampMsg m = null;
         try { m = JsonUtility.FromJson<LampMsg>(raw); } catch { }
         if (m == null) return;
-        lampMsgsSeen = true;
+        lampMsgsSeen = true; lastLampMsgAt = Time.unscaledTime;
         if (type == "table_lamps") { if (m.lamps != null) foreach (var l in m.lamps) ApplyLamp(l); }
         else ApplyLamp(new LampLine { table = m.table, state = m.state, hex = m.hex, pattern = m.pattern, rgb = m.rgb });
     }
@@ -451,8 +563,7 @@ public partial class CafeSim
                 lampSync[t.id] = Time.unscaledTime;
                 Ev("table_cleaned", t.id, dayCmdId, new J().S("camera", "table_cam").S("reason", "state_sync"));
             }
-            t.SetLamp(CafeTable.Rgb(0, 200, 60), "solid", "free");
-            return;
+            // اللون بيضل متل الموقع لحد ما الخادم يرد بالحالة الجديدة (ما بنلوّن من عندنا)
         }
         t.SetLamp(c, l.pattern, l.state);
     }

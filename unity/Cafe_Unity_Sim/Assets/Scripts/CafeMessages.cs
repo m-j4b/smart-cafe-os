@@ -1,4 +1,4 @@
-// CafeMessages.cs — شكل الرسائل حسب unity_contract.md (v2)
+﻿// CafeMessages.cs — شكل الرسائل حسب unity_contract.md (v2)
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -30,7 +30,8 @@ using System.Text;
     public string color, task_id; public bool blink;   // led_set + مهام وكيل الوردية
     public string area;                                // mop_floor: hall / counter / kitchen / entrance
     public string duty, item_code; public float stay_min; public bool remake;
-    public string to_table; public float seconds;          // relocate_guest {table, to_table, staff_id} / talk_to_guest {table, staff_id, seconds}   // take_order / remake_order / stop_duty (journey_contract.md)
+    public string to_table; public float seconds; public int qty;
+    public float rate; public bool urgent; public string watch_id, text, station, spill_id;          // relocate_guest {table, to_table, staff_id} / talk_to_guest {table, staff_id, seconds}   // take_order / remake_order / stop_duty (journey_contract.md)
     public string camera, alias; public int index;   // switch_camera من الداشبورد
     public string group_id, pager, res_id; public float minutes;   // انتظار الطاولة + الحجوزات + البريكات
     public float speed;
@@ -43,7 +44,7 @@ using System.Text;
 
 // رحلة "جرّب بنفسك": persona هون نص (مش كائن) فبتنقرأ لحالها من raw
 [Serializable] public class JourneyMsg
-{
+{ [NonSerialized] public string raw;
     public string type, action, journey_id, persona, table, mode, forget, command_id;
     public int guests;
 }

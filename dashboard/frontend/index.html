@@ -46,6 +46,11 @@
         <span class="muted small">هدف ← خطة ← قرار بسبب ← أداة ← موافقتك ← تقرير</span></div>
       <div id="agentconsole"></div>
     </section>
+    <section class="panel span-12" aria-labelledby="bk-title">
+      <div class="panel-head"><h2 id="bk-title">📊 التقارير والسجلات</h2>
+        <span class="muted small">الوكيل بيسكّر حسابات كل يوم · تقرير أسبوعي وشهري · سجل مالي وأداء الموظفين · محفوظة بملف Excel</span></div>
+      <div id="books"></div>
+    </section>
     <section class="panel span-12" aria-labelledby="lk-title">
       <div class="panel-head"><h2 id="lk-title">📊 الكافيه الآن</h2>
         <span class="muted small">بتزيد مباشرة مع كل زبون وطلب</span></div>
@@ -70,6 +75,11 @@
       <div class="panel-head"><h2 id="host-title">🪑 الاستقبال والموظفين</h2>
         <span class="muted small">كل القرارات هون من الوكيل حسب وضع المقهى</span></div>
       <div id="hostpanel"></div>
+    </section>
+    <section class="panel span-12" aria-labelledby="sw-title">
+      <div class="panel-head"><h2 id="sw-title">⌚ ساعات الموظفين</h2>
+        <span class="muted small">كل تعليمة من الوكيل بتوصل على ساعة الموظف مع اهتزاز، والموظف بيرد «تمام» و«خلصت». الوكيل بيشوف مين ما رد</span></div>
+      <div id="staffwatches"></div>
     </section>
     <section class="panel span-8" aria-labelledby="map-title">
       <div class="panel-head">
@@ -279,22 +289,26 @@
   <script src="/static/api.js?v=8"></script>
   <script src="/static/live.js?v=6"></script>
   <script src="/static/floormap.js?v=2"></script>
-  <script src="/static/camview.js?v=6"></script>
-  <script src="/static/app.js?v=10"></script>
+  <script src="/static/camview.js?v=9"></script>
+  <script src="/static/app.js?v=12"></script>
   <script>CamView.mount(document.getElementById("camview"));</script>
-  <script src="/static/agentconsole.js?v=2"></script>
+  <script src="/static/agentconsole.js?v=3"></script>
   <script>AgentConsole.mount(document.getElementById("agentconsole"));</script>
   <script src="/static/voice.js?v=1"></script>
   <script>Voice.mount(document.getElementById("voice"));</script>
-  <script src="/static/ops.js?v=6"></script>
-  <script src="/static/journey.js?v=5"></script>
+  <script src="/static/ops.js?v=7"></script>
+  <script src="/static/journey.js?v=6"></script>
   <script src="/static/lamps.js?v=3"></script>
   <script>TableLamps.mount(document.getElementById("lamps"));</script>
   <script>Journey.mount(document.getElementById("journey"));</script>
   <script>LiveOps.mountKpis(document.getElementById("livekpis")); LiveOps.mountJudge(document.getElementById("judgectl")); LiveOps.mountHost(document.getElementById("hostpanel"));</script>
   <script src="/static/stock.js?v=3"></script>
+  <script src="/static/books.js?v=1"></script>
+  <script>Books.mount(document.getElementById("books"));</script>
   <script>StockRoom.mount(document.getElementById("stockroom"));</script>
-  <script src="/static/slider.js?v=7"></script>
+  <script src="/static/watch.js?v=1"></script>
+  <script>StaffWatches.mount(document.getElementById("staffwatches"));</script>
+  <script src="/static/slider.js?v=8"></script>
   <script>Slider.build();</script>
 </body>
 </html>

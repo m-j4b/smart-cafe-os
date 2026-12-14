@@ -124,7 +124,8 @@ window.LiveOps = (() => {
         <button data-spoil="croissant_zaatar" data-pct="100" data-why="صينية الكرواسون وقعت">🥐 الكرواسون وقع</button>
         <button data-x="bakery_extra">🥐 المخبز بعت زيادة</button></div>
       <div class="lo-row"><b>↩️ خطأ بالخدمة:</b>
-        <button data-x="wrong_order">☕ الزبون وصله طلب غلط</button></div>
+        <button data-x="wrong_order">☕ الزبون وصله طلب غلط</button>
+        <button data-x="spill">🫗 انسكاب عشوائي</button></div>
       <div class="lo-row"><b>📞 حجز:</b> <input class="lo-in lo-g" type="number" min="1" max="12" value="4" title="عدد الأشخاص"> أشخاص الساعة
         <input class="lo-in lo-time" type="time" value="19:00" style="width:110px"><button class="lo-book">احجز</button>
         <span class="lo-arr"></span></div>
@@ -164,6 +165,9 @@ window.LiveOps = (() => {
         } else if (b.dataset.x === "wrong_order") {
           const r = await api("/api/judges/wrong_order", { table: S.table || null });
           msg(`✓ ${r.table}: ${r.kind_ar} · شوف الوكيل كيف بيعيد التحضير وبيعوّض`);
+        } else if (b.dataset.x === "spill") {
+          const r = await api("/api/judges/spill", { table: S.table || null });
+          msg(`✓ ${r.spill.table}: انسكاب ${r.spill.size_ar} ${r.spill.spot_ar} · شوف الكاميرا والوكيل كيف بيتصرفوا`);
         } else if (b.dataset.x === "bakery_extra") {
           const r = await api("/api/judges/bakery_extra", {});
           msg(`✓ زيادة من المخبز (${r.added.join("، ")}) · بعد 6 المسا الوكيل بيرشحها وبيعمل عرض بدون خسارة`);

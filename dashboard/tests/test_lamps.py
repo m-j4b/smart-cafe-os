@@ -83,7 +83,7 @@ def test_no_board_keeps_cafe_running(monkeypatch):
 def test_lamps_api():
     c = TestClient(app)
     v = c.get("/api/lamps").json()
-    assert len(v["lamps"]) == 14 and len(v["legend"]) == len(L.STATES)
+    assert len(v["lamps"]) == 14 and len(v["legend"]) == len(L.GROUPS)
     v = c.post("/api/lamps/test", json={"table": "T2", "state": "paged", "seconds": 5}).json()
     lamp = next(l for l in v["lamps"] if l["table"] == "T2")
     assert lamp["state"] == "paged" and lamp["pattern"] == "blink"

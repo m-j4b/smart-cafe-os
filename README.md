@@ -35,6 +35,16 @@ A full smart-café simulation: a **Unity** 3D café (customers, staff, CCTV came
 | `tools/sync_project.ps1` | Copies the latest Unity/Blender/dataset work folders into this repo before a push. |
 | `legacy/phase1/` | First prototype (kept for history, not used). |
 
+### أهم الميزات / Key features
+| Feature | Where |
+|---|---|
+| **قسم الوكيل / Agent panel:** its loop (observe → plan → act → verify), what it watches, every decision with its reason and tool, what it does alone vs. with the manager's approval | dashboard `/` → 🧠 الوكيل |
+| **ساعة الموظف الذكية / Staff smartwatch:** every task the agent gives (clean T4, answer T7, take the order, break, last call…) arrives on that staff member's watch with a vibration; *تمام* = seen, *خلصت* = done. Unacknowledged cards are re-assigned or escalated. Unity staff wear the watch model and it flashes | `/watch?staff=H1` (one per staff id: C, H1–H3, K1, K2), `/api/watch` |
+| **المنيو الرقمي / Digital menu:** customise each item (size, milk, sugar, ice, extras, "without…"), the server re-prices it and updates allergens | guest page `/order` |
+| **مساعد المنيو / Menu assistant:** "بدي إشي بارد وبدون حليب" → answers only from the café's own menu, never offers out-of-stock items or the guest's allergens. Optional `GEMINI_API_KEY` only rewrites the wording | guest page `/order` |
+| **YOLO على كاميرات Unity / YOLO on Unity cameras:** table states, spills, forgotten bags, staff hygiene (hairnet, gloves) | dashboard camera view |
+| **مصابيح الطاولات / Table lamps** on Arduino, **NFC/QR** table sessions, pager, anonymous loyalty card | `dashboard/arduino/`, `/t/<code>` |
+
 ---
 
 ## 2. التشغيل السريع / Quick start (Windows)
@@ -97,10 +107,11 @@ function Post($u, $b) { Invoke-RestMethod "$s$u" -Method Post -ContentType "appl
 Automated tests (each script exits with code 0 when all checks pass):
 ```powershell
 cd dashboard
+$env:PYTHONPATH = (Get-Location).Path
+uv run --no-project --with-requirements requirements.txt --with httpx --with pytest --with pillow python -m pytest -q tests/test_order_flow.py tests/test_shift_agent.py tests/test_unity_link.py
 uv run --no-project --with-requirements requirements.txt --with httpx python tests/test_guest.py
-uv run --no-project --with-requirements requirements.txt --with httpx python tests/test_unity_link.py
-uv run --no-project --with-requirements requirements.txt --with httpx python tests/test_shift_agent.py
 ```
+Expected: all pass (order flow 4, shift agent 3, Unity link 3; guest script ends with `0 failed`).
 
 ---
 
@@ -119,4 +130,5 @@ All data is **synthetic and made by the team**, no personal data: see [`docs/DAT
 ## 7. Security notes
 - No keys or secrets in the repo (`.env`, `nfc_secret.txt` are git-ignored).
 - The demo has no staff login by design (judges' demo). Do not use it as-is in a real café.
-- The agent never uses an LLM to decide: all decisions are rules with thresholds in `dashboard/data/agent_config.json`, and risky ones wait for a human in the approval queue.
+- The agent never uses an LLM to decide: all decisions are rules with thresholds in `dashboard/data/agent_config.json`, and risky ones wait for a human in the approval queue. The only optional LLM use is the wording of the guest menu assistant (`GEMINI_API_KEY`), limited to items the rule engine already picked.
+- Put `GEMINI_API_KEY` in `dashboard/.env` locally or in Render's Environment tab, never in a committed file.
