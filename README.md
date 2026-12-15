@@ -1,6 +1,6 @@
 # Smart Café OS — كافيه مؤتمت بالذكاء الاصطناعي
 
-**Athar Team · RoboCraft 2.0.0**
+**RoboCraft 2.0.0**
 
 محاكاة كاملة لكافيه ذكي: مشهد ثلاثي الأبعاد في **Unity** (زبائن وموظفين وكاميرات مراقبة)، نماذج **YOLO** مدرّبة على بيانات صنعناها في **Blender**، و**وكيل تشغيل قائم على القواعد** (بدون نموذج لغوي) يدير الطاولات والطلبات والمخزون والموظفين ويعرض كل شيء على **لوحة تحكم ويب** حيّة، مع إضاءة طاولات عبر **Arduino**.
 
@@ -90,16 +90,19 @@ $s = "http://127.0.0.1:8000"
 function Post($u, $b) { Invoke-RestMethod "$s$u" -Method Post -ContentType "application/json; charset=utf-8" -Body ($b | ConvertTo-Json -Depth 5) }
 ```
 
+**الحالة النموذجية المقترحة للمحكّم / Recommended first case:** open `/` → tab **🧠 الوكيل** → box **🎯 أعطِ الوكيل هدف** → write any goal (e.g. «بدي المطبخ ما يتأخر أكثر من 10 دقائق وانتبه للحليب لا يخلص») → press the button. The agent sends it to Gemini, shows its own step plan (and what no tool covers), then acts: tasks reach `/watch?staff=H1`, lamps change, and a purchase order waits in **✋ بانتظار موافقتك** until you approve or reject it.
+
 | # | Input | Expected output |
 |---|---|---|
+| 0 | `Post /api/shift/goal @{goal="خلّي الطاولات تتنظف خلال 3 دقائق وانتبه للحليب لا يخلص وتقرير كل ساعة"}` | `plan_source: gemini` (or `keywords` without `GEMINI_API_KEY`), `plan`: the steps the agent chose from its own tools with their numbers (cleaning 3 min, stock cover, hourly report), `not_covered`: parts of the goal no tool covers |
 | 1 | `Invoke-RestMethod $s/api/health` | `ok: true`, `source: mock`, the 5 table states `Clean, Occupied, Needs Cleaning, Spill Alert, Left Behind` |
 | 2 | `Post /api/judges/scenario @{scenario="drink_spill"; table="T3"}` | `ok: true`, `mode: demo` (or `unity` if Unity is connected). events `spill_detected` → T3 turns **Spill Alert** (red) on the floor map and a cleaner is sent |
-| 3 | `Post /api/judges/scenario @{scenario="lost_bag"; table="T2"}` | events `guest_left` + `item_left_behind` → T2 → **Left Behind** (purple lamp), item logged for staff |
+| 3 | `Post /api/judges/scenario @{scenario="lost_bag"; table="T2"}` | events `guest_left` + `item_left_behind` → T2 → **Left Behind** (red blinking lamp = problem), item logged for staff |
 | 4 | `Post /api/judges/scenario @{scenario="wheelchair_door"}` | `door_event` (wheelchair) → agent reserves an accessible table, alerts a staff member, guest is seated and orders |
 | 5 | `Post /api/tables/T1/state @{state="Needs Cleaning"}` | table JSON with `state: "Needs Cleaning"`, the lamp for T1 changes |
 | 6 | `Post /api/vision/ingest @{source="yolo"; camera="cam1"; model="best.pt"; frame=@{width=1280;height=720}; detections=@(@{class="customer_regular"; conf=0.91; bbox=@(0.06,0.18,0.22,0.38); table_id="T1"})}` | echo of the detection with a `timestamp`; `GET /api/vision/latest` returns it |
 | 7 | `Post /api/judges/day @{action="start"}` then wait 10 s and `Invoke-RestMethod $s/api/kpis` | a simulated day 07:00–23:00 starts; KPIs grow: `entrants`, `orders`, `avg_wait_min`, `occupied_tables`, `pending_approvals` |
-| 8 | `Invoke-RestMethod "$s/api/approvals?status=pending"` | orders the agent did **not** auto-approve, with the reason, e.g. `discount: Discount 15% exceeds auto limit 10%`, `high_total`, `allergen`, `low_stock` |
+| 8 | `Invoke-RestMethod "$s/api/approvals?status=pending"` | orders the agent did **not** auto-approve, with the reason: a discount over 10% (`discount: Discount 15% exceeds auto limit 10%`), an item stock can't cover, or a table the camera sees empty. `high_total`, `allergen` and `low_stock` are notes on the order, not stops |
 | 9 | `Post /api/approvals/<approval_id>/approve @{note=""}` | order approved, stock decreases (`/api/inventory`), decision in `/api/audit` |
 | 10 | `Invoke-RestMethod $s/api/lamps` | one lamp per table with `state` (`free` green, `occupied` white, `problem` …) and RGB |
 | 11 | Open `/nfc/demo/T1` on a phone, then order | a table session opens, the order reaches the cashier, the guest gets a live pager |
