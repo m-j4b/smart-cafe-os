@@ -20,6 +20,8 @@
       <span class="pill sim-pill" id="sim-pill" hidden>…</span>
       <span class="pill day-pill" id="day-pill" hidden title="الوقت في الكافيه"></span>
       <span class="muted" id="last-refresh" hidden>—</span>
+      <button class="btn approve" id="hdr-day" type="button" title="يبدأ يوم عمل جديد بالكافيه (السيرفر و Unity مع بعض)">▶️ ابدأ اليوم</button>
+      <button class="btn ghost" id="hdr-skip" type="button" title="الوكيل بيشغّل الكافيه 10 أيام عمل كاملة بسرعة وبيحفظ كل إشي بالتقارير">⏩ تخطي 10 أيام</button>
       <a class="btn ghost" href="/sim/" target="_blank" title="الكافيه ثلاثي الأبعاد بالمتصفح، مربوط بنفس الوكيل" style="display:inline-flex;align-items:center;text-decoration:none">🎮 المحاكاة ثلاثية الأبعاد</a>
       <a class="btn ghost" href="/nfc/demo/T1" target="_blank" style="display:inline-flex;align-items:center;text-decoration:none">📱 منيو الطاولة</a>
       <a class="btn ghost" href="/cashier" target="_blank" style="display:inline-flex;align-items:center;text-decoration:none">🧾 شاشة الكاشير</a>
@@ -311,6 +313,29 @@
   <script>StaffWatches.mount(document.getElementById("staffwatches"));</script>
   <script src="/static/slider.js?v=8"></script>
   <script>Slider.build();</script>
+  <script>
+  (() => {
+    const post = (u, b) => fetch(u, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) }).then((r) => r.json());
+    const day = document.getElementById("hdr-day"), skip = document.getElementById("hdr-skip");
+    day.onclick = async () => {
+      day.disabled = true;
+      try { const r = await post("/api/judges/day", { action: "start", speed: 1 }); day.textContent = r.ok ? "✓ بدأ اليوم" : "⚠️ " + (r.detail || ""); }
+      catch { day.textContent = "⚠️ ما زبط"; }
+      setTimeout(() => { day.disabled = false; day.textContent = "▶️ ابدأ اليوم"; }, 3000);
+    };
+    skip.onclick = async () => {
+      if (!confirm("الوكيل بيشغّل الكافيه 10 أيام عمل كاملة بسرعة (حوالي دقيقة) وبيحفظها بالتقارير. نبدأ؟")) return;
+      skip.disabled = true;
+      await post("/api/judges/skip", { days: 10 }).catch(() => {});
+      const poll = setInterval(async () => {
+        const k = await fetch("/api/judges/skip").then((r) => r.json()).catch(() => null);
+        if (!k) return;
+        skip.textContent = k.running ? `⏳ يوم ${k.done + 1}/${k.total}` : `✓ ${k.done} أيام: شوف التقارير`;
+        if (!k.running) { clearInterval(poll); setTimeout(() => { skip.disabled = false; skip.textContent = "⏩ تخطي 10 أيام"; }, 6000); }
+      }, 1500);
+    };
+  })();
+  </script>
   <script src="/static/simdock.js?v=1"></script>
 </body>
 </html>
