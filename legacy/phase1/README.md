@@ -1,6 +1,6 @@
 # Smart Café OS — Dashboard (Phase 1 MVP)
 
-*An AI-Powered, Accessible, and Allergen-Safe Automated Café Experience* — Athar Team, RoboCraft 2.0.0
+*An AI-Powered, Accessible, and Allergen-Safe Automated Café Experience* — RoboCraft 2.0.0
 
 A lightweight web dashboard. It uses FastAPI and plain HTML/CSS/JS, with no build step and no CDN, so it runs offline on a modest laptop.
 
