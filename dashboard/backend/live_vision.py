@@ -27,6 +27,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 
 DATA_DIR = Path(__file__).resolve().parents[1] / "data"
+ON_RENDER = os.getenv("RENDER") == "true"      # Render sets RENDER=true on every service it runs
 
 # Views that are not CCTV (the guest's own eyes in "try it yourself", a free/debug camera): YOLO never runs on them
 NOT_CCTV = re.compile(r"pov|journey|first.?person|player|guest.?view|free.?cam|debug", re.I)
@@ -221,6 +222,10 @@ class YoloWorker:
         self.conf = float(os.getenv("CAFE_YOLO_CONF", "0.35"))
         self.imgsz = int(os.getenv("CAFE_YOLO_IMGSZ", "640"))
         self.enabled = os.getenv("CAFE_YOLO", "1") != "0"
+        if ON_RENDER and os.getenv("CAFE_YOLO_ON_RENDER", "0") != "1":
+            # Render's free plan has 0.1 CPU: one YOLO pass took ~18 s there, starved the server and its health
+            # check failed, so Render restarted it whenever /sim streamed. Off there unless explicitly forced.
+            self.enabled = False
         self._latest = None            # (seq, camera, jpg) of the live (shown) camera
         self._pending = {}             # camera -> (seq, jpg): newest analysis frame of every other camera
         self._turn = 0
@@ -571,6 +576,12 @@ def make_vision_router(unity_fallback=None, data=None, on_table=None, protected=
                 pass
         hub.unity = ws
         hub.last_rx = time.time()
+        stream_fps = int(os.getenv("CAFE_VISION_FPS", "3" if ON_RENDER else "0") or 0)
+        if stream_fps > 0:                 # small server: ask Unity for fewer live frames a second
+            try:
+                await ws.send_text(json.dumps({"type": "set_fps", "fps": stream_fps}))
+            except Exception:
+                pass
         await hub.broadcast_text(json.dumps(hub.status(), ensure_ascii=False))
         try:
             while True:

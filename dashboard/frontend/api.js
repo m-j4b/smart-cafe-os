@@ -1,5 +1,17 @@
 // Data access layer: the UI only calls these functions, never fetch() directly.
 // Swapping mock -> SQLite -> live YOLO happens on the server; this file stays the same.
+
+// Polling guard (loaded first on every staff page): the small hosted server (0.1 CPU) could not keep up with
+// a dozen panels each asking every 1.5-3 s. Polls run at most every 4 s and pause while the tab is hidden.
+// Short UI timers (clocks, animations, < 1.5 s) and the 20 s WebSocket pings are left as they are.
+(() => {
+  const nativeSetInterval = window.setInterval.bind(window);
+  window.setInterval = (fn, ms = 0, ...args) => {
+    if (typeof fn !== "function" || ms < 1500 || ms >= 15000) return nativeSetInterval(fn, ms, ...args);
+    return nativeSetInterval(() => { if (!document.hidden) fn(...args); }, Math.max(ms, 4000));
+  };
+})();
+
 const Api = (() => {
   const BASE = "";   // same origin as the FastAPI server
 

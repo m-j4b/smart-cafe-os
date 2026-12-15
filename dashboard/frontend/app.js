@@ -23,7 +23,10 @@ function toast(msg, isError = false) {
 }
 
 // ---------------- loading ----------------
+let lastLoad = 0;                     // a full reload is 11 requests: at most one every LOAD_GAP_MS
+const LOAD_GAP_MS = 4000;
 async function loadAll() {
+  lastLoad = Date.now();
   const results = await Promise.allSettled([
     Api.tables(), Api.approvals(), Api.menu(), Api.vision(), Api.audit(), Api.kpis(), Api.staffAlerts("open"),
     Api.inventory(), Api.purchaseOrders(), Api.lostItems(), Api.decisions(),
@@ -264,7 +267,7 @@ function renderTicket(t, alerts) {
   const s = FloorMap.status(t, alerts);
   const o = t.active_order && t.active_order.status !== "rejected" ? t.active_order : null;
   const mine = alerts.filter((a) => a.table_id === t.table_id);
-  const badge = s.key === "bill" ? "Bill requested" : o ? (o.status === "pending" ? "Awaiting approval" : "Tab open") : "No open tab";
+  const badge = s.why === "bill" ? "Bill requested" : o ? (o.status === "pending" ? "Awaiting approval" : "Tab open") : "No open tab";
   box.className = `panel span-4 ticket st-${s.key}`;
   box.innerHTML = `
     <div class="tk-head"><span class="tk-name">★ TABLE ${esc(t.table_id)}</span><span class="tk-badge">● ${badge}</span></div>
@@ -668,11 +671,13 @@ function setDayPill(d) {
 
 let liveTimer = null;
 function liveRefresh() {
-  clearTimeout(liveTimer);
+  // live events can arrive every second on a busy floor: gather them into one reload, at most every LOAD_GAP_MS
+  if (liveTimer) return;
   liveTimer = setTimeout(function run() {
     if (state.busy.size) { liveTimer = setTimeout(run, 500); return; }
+    liveTimer = null;
     loadAll();
-  }, 400);
+  }, Math.max(400, lastLoad + LOAD_GAP_MS - Date.now()));
 }
 
 function flashTable(id) {
@@ -719,5 +724,6 @@ Api.health().then((h) => ($("source-pill").textContent = `source: ${h.source}`))
 loadAll();
 setInterval(() => {
   // skip background refresh while the user is mid-action or the tab is hidden
-  if (!document.hidden && !state.busy.size && !document.activeElement?.matches("select, input")) loadAll();
+  if (!document.hidden && !state.busy.size && !document.activeElement?.matches("select, input")
+      && Date.now() - lastLoad >= LOAD_GAP_MS) loadAll();
 }, REFRESH_MS);
