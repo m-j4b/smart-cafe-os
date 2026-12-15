@@ -1,9 +1,11 @@
-"""The shift agent's own brain (no external AI model): goal -> objectives -> plan -> actions -> verification.
+"""The shift agent's brain: goal -> objectives -> plan -> actions -> verification.
 
-1. GoalParser   reads the manager's goal (Arabic, Jordanian dialect or English) and turns it into OBJECTIVES with
-                parameters it finds in the text (minutes for the cleaning deadline, the stock-cover threshold,
-                the discount percent, when to write the report...). A general goal ("شغّل الوردية") expands into
-                the full shift bundle. Nothing is hard-wired to a fixed script: the plan is whatever the goal asks for.
+1. GoalPlanner  (when GEMINI_API_KEY is set) sends the manager's goal, in any wording, to Gemini, which splits it
+                into steps chosen ONLY from the objectives the agent can really carry out, with their numbers
+                (minutes, days of stock cover, discount %...), a reason per step, and the parts of the goal the
+                café cannot do yet. The answer is checked (known keys, numbers in range) before it is used.
+   GoalParser   the offline fallback (no key / Gemini down / bad answer): keywords + numbers in the text.
+                A general goal ("شغّل الوردية") expands into the full shift bundle.
 2. Planner      every cycle reads the café (beliefs: snapshot), asks each objective what is wrong now
                 (situations) and which METHOD fixes it, scores the candidate actions (urgency x risk x age) and
                 picks them in order, skipping anything already in progress (open task, pending approval).
@@ -11,7 +13,10 @@
                 done / blocked; failed tools are retried next cycle or escalated, never reported as done.
 Every action carries its reason, so the dashboard and the audit log can show WHY the agent did it.
 """
+import json
+import os
 import re
+import urllib.request
 from dataclasses import dataclass, field
 
 AR_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩٫", "0123456789.")
@@ -132,6 +137,121 @@ class GoalParser:
                 v = float(m.group(1))
                 return int(v) if v.is_integer() else v
         return None
+
+
+    def title(self, key, p):
+        if key == "report":
+            return TITLES[key].format(when="كل ساعة" if p.get("when") == "hourly" else "نهاية اليوم")
+        return TITLES[key].format(**p) if "{" in TITLES[key] else TITLES[key]
+
+    def defaults(self):
+        c = self.cfg
+        return {"clean_tables": {"sla": c["tables"]["dirty_sla_minutes"]},
+                "serve_calls": {"sla": c["tables"]["dirty_sla_minutes"]},
+                "stock_cover": {"threshold": c["inventory"]["low_cover_threshold"]},
+                "supplier": {"grace": c["inventory"]["supplier_grace_minutes"]},
+                "offers": {"pct": c["offers"]["max_discount_no_approval_pct"]},
+                "report": {"when": "closing"}}
+
+
+# numbers Gemini may set, and their allowed range (anything else is ignored -> the config default is used)
+PARAM_RANGE = {("clean_tables", "sla"): (1, 60), ("serve_calls", "sla"): (1, 60),
+               ("stock_cover", "threshold"): (0.2, 7), ("supplier", "grace"): (5, 240), ("offers", "pct"): (1, 50)}
+
+PLAN_PROMPT = """أنت وحدة التخطيط في وكيل يدير وردية مقهى. المدير كتب هدف بأي صيغة (عربي، لهجة، أو إنجليزي).
+قسّم الهدف لخطوات، واختار كل خطوة فقط من قائمة القدرات تحت (المفتاح key ووصف ما يفعله الوكيل فعلاً):
+{caps}
+
+ارجع JSON فقط بهالشكل:
+{{"steps": [{{"key": "<مفتاح من القائمة>", "params": {{...}}, "why_ar": "<أي جزء من الهدف طلب هالخطوة، جملة قصيرة>"}}],
+  "not_covered_ar": ["<جزء من الهدف ما في قدرة تغطيه، بصراحة>"]}}
+
+قواعد:
+- رتّب الخطوات حسب أهميتها بالهدف. لا تضف خطوة ما إلها علاقة بالهدف.
+- params فقط لهدول: clean_tables.sla و serve_calls.sla (دقائق)، stock_cover.threshold (أيام تغطية)،
+  supplier.grace (دقائق)، offers.pct (نسبة خصم)، report.when ("hourly" أو "closing"). كل رقم لخطوته الصحيحة.
+- إذا الهدف بذكر صنف معيّن (مثلاً الحليب) اربطه بـ stock_cover واذكر الصنف بـ why_ar.
+- لا تخترع قدرات. اللي ما بتغطيه القائمة حطه بـ not_covered_ar."""
+
+
+class GoalPlanner:
+    """Gemini splits the goal into the agent's real objectives. Returns None when it can't (the caller falls back)."""
+
+    def __init__(self, cfg, parser):
+        self.cfg, self.parser = cfg, parser
+        self.cache = {}
+        self.last_error = ""
+
+    @staticmethod
+    def available():
+        return bool(os.getenv("GEMINI_API_KEY")) and os.getenv("CAFE_GOAL_LLM", "1") != "0"
+
+    @staticmethod
+    def model():
+        return os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+
+    def _ask(self, goal):
+        caps = "\n".join(f"- {k}: {TITLES[k].replace('{', '').replace('}', '')}" for k in TITLES)
+        body = {"systemInstruction": {"parts": [{"text": PLAN_PROMPT.format(caps=caps)}]},
+                "contents": [{"role": "user", "parts": [{"text": "هدف المدير: " + goal[:600]}]}],
+                "generationConfig": {"temperature": 0.2, "maxOutputTokens": 900, "responseMimeType": "application/json"}}
+        req = urllib.request.Request(
+            f"https://generativelanguage.googleapis.com/v1beta/models/{self.model()}:generateContent",
+            data=json.dumps(body).encode(), method="POST",
+            headers={"Content-Type": "application/json", "x-goog-api-key": os.environ["GEMINI_API_KEY"]})
+        with urllib.request.urlopen(req, timeout=float(os.getenv("CAFE_GOAL_LLM_TIMEOUT", "12"))) as r:
+            out = json.loads(r.read().decode())
+        text = "".join(p.get("text", "") for p in out["candidates"][0]["content"]["parts"])
+        return json.loads(text[text.find("{"): text.rfind("}") + 1])
+
+    def validate(self, raw):
+        """Gemini's answer -> (objectives, not_covered). Unknown keys and out-of-range numbers are dropped."""
+        base = self.parser.defaults()
+        objs, seen = [], set()
+        for s in (raw or {}).get("steps") or []:
+            k = str(s.get("key") or "").strip()
+            if k not in TITLES or k in seen:
+                continue
+            seen.add(k)
+            p = dict(base.get(k, {}))
+            for name, v in (s.get("params") or {}).items():
+                if (k, name) in PARAM_RANGE:
+                    try:
+                        lo, hi = PARAM_RANGE[(k, name)]
+                        v = float(v)
+                        if lo <= v <= hi:
+                            p[name] = int(v) if v.is_integer() else v
+                    except (TypeError, ValueError):
+                        pass
+                elif k == "report" and name == "when" and v in ("hourly", "closing"):
+                    p["when"] = v
+            objs.append(Objective(k, self.parser.title(k, p), p, "🧠 Gemini: " + str(s.get("why_ar") or "")[:160]))
+        miss = [str(x)[:160] for x in (raw or {}).get("not_covered_ar") or [] if str(x).strip()][:4]
+        return objs, miss
+
+    def plan(self, goal):
+        """-> (objectives in the goal's order + the always-watched risks, not_covered) or None."""
+        if not self.available():
+            return None
+        if goal in self.cache:
+            return self.cache[goal]
+        try:
+            objs, miss = self.validate(self._ask(goal))
+        except Exception as e:                       # network, quota, bad JSON: the keyword parser takes over
+            self.last_error = str(e)[:160]
+            return None
+        if not objs:
+            self.last_error = "Gemini returned no usable step"
+            return None
+        have = {o.key for o in objs}
+        base = self.parser.defaults()
+        for k in ALWAYS:                             # the agent never stops watching these risks
+            if k not in have:
+                p = base.get(k, {})
+                objs.append(Objective(k, self.parser.title(k, p), p, "ضمن إدارة الوردية الكاملة"))
+        self.last_error = ""
+        self.cache[goal] = (objs, miss)
+        return objs, miss
 
 
 def sweet_price(s, extra):

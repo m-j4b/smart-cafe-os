@@ -10,6 +10,7 @@ import base64
 import json
 import os
 import secrets
+import time
 from pathlib import Path
 
 from fastapi import Body, FastAPI, HTTPException, Request
@@ -196,7 +197,11 @@ def menu_schema():
 
 @app.get("/api/tables")
 def tables():
-    return _call(data.get_tables)
+    rows = _call(data.get_tables)
+    # each table carries the state its lamp shows right now, so the floor map paints exactly what the lamp shows
+    cur = getattr(globals().get("lamps"), "current", None) or {}
+    return [{**t, "lamp": {"state": l["state"], "ar": l["ar"], "hex": l["hex"], "pattern": l["pattern"]}}
+            if (l := cur.get(t.get("table_id"))) else t for t in rows]
 
 
 @app.post("/api/tables/{table_id}/state")
@@ -206,6 +211,7 @@ def table_state(table_id: str, body: TableState):
 
 @app.get("/api/approvals")
 def approvals(status: str | None = None):
+    judges_router.day.queue_seen = time.time()     # a person has the approval queue open (dashboard or cashier)
     return _call(data.get_approvals, status)
 
 
@@ -422,6 +428,7 @@ def qr_order(body: QrOrder, request: Request):
                 [a for a in body.allergies if a], None, body.note.strip(), "qr", "", _empty_table_hold(table_id))
     order_id = res["order"]["order_id"]
     s["order_ids"].append(order_id)
+    judges_router.day.human_orders.add(order_id)     # a real person ordered: if it is held, only a human decides
     loyalty.track(order_id, s["card"])
     _announce_order(res, table_id)
 

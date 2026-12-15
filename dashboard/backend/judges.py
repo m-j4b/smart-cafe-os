@@ -505,6 +505,10 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
                     lambda: bool(has_credentials()), procurement, decisions)
     router.day = day
     router.hub = hub
+    # someone is watching = a dashboard / judges page is open, or any page (cashier...) read the approval queue in the
+    # last 60 s. While someone watches, held orders and purchase orders wait for a human decision.
+    day.queue_seen = 0.0
+    day.watching = lambda: bool(hub.dash) or time.time() - day.queue_seen < 60
     router.personas = personas
     if desk:
         desk.listeners.append(day.on_alert)
@@ -902,7 +906,7 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
     @router.websocket("/ws/unity")
     async def ws_unity(ws: WebSocket):
         await ws.accept()
-        # ONE 3D café drives the server's day (Mohammad's PC or the first judge who opened /sim).
+        # ONE 3D café drives the server's day (the team's PC or the first judge who opened /sim).
         # A second one is told it's busy and to watch the cameras on the dashboard; a silent (dead) one is replaced.
         stale = float(os.getenv("CAFE_UNITY_STALE_S", "30"))
         for old in list(hub.unity):

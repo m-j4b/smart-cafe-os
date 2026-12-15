@@ -19,14 +19,14 @@ from collections import deque
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from .brain import GoalParser, Planner
+from .brain import GoalParser, GoalPlanner, Planner
 from .footfall import weekly_markdown
 from .report import build_report
 
 DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 CONFIG_PATH = DATA_DIR / "agent_config.json"
 REPORTS_DIR = DATA_DIR / "reports"
-MODEL = "smart-cafe-brain v1 (rules + planner, no external AI)"
+MODEL = "smart-cafe-brain v2 (goal planning: Gemini, fallback keywords · actions: rules + planner)"
 MIN_GAP_S = float(os.getenv("CAFE_SHIFT_MIN_GAP_S", "1.5"))     # real seconds between two cycles (batching events)
 CYCLE_S = float(os.getenv("CAFE_SHIFT_CYCLE_S", "3"))            # a cycle at least this often while the day runs
 URGENT_NOW = {"guest_left", "table_dirty", "spill_detected", "call_staff", "bill_requested", "item_left_behind"}
@@ -63,6 +63,7 @@ DUTY_TASKS = {"put_away_delivery", "prep_mise", "restock_bar", "wipe_tables", "c
               "mop_floor", "clean_machine", "tidy_storage", "stock_count"}
 # the agent's tools: what each one does and where the action lands (outside the chat)
 TOOL_INFO = {
+    "goal_plan": ("تخطيط الهدف", "يبعث هدف المدير لـ Gemini فيقسّمه لخطوات من قدرات الوكيل", "Gemini API (Google) · بديل: الكلمات المفتاحية"),
     "task_assign": ("مهمة لموظف", "يكلّف موظف بمهمة (تنظيف، انسكاب، حساب، تسليم...)", "Unity: الموظف يتحرك فعلياً"),
     "escalate": ("تصعيد للمدير", "مهمة تجاوزت المهلة: يبلغ المدير", "صندوق المدير بالداشبورد (صوت + إشعار المتصفح)"),
     "led_set": ("لمبة الطاولة", "يغيّر لون لمبة الطاولة حسب حالتها", "Unity + Arduino (اختياري)"),
@@ -109,6 +110,8 @@ class ShiftAgent:
         self.inventory_view = inventory_view
         self.cfg = load_config()
         self.parser, self.planner = GoalParser(self.cfg), Planner(self.cfg)
+        self.goal_llm = GoalPlanner(self.cfg, self.parser)
+        self.plan_source, self.not_covered = "keywords", []
         self.objectives = []
         self.done_keys = {}                 # action key -> sim minute it was done (no repeats)
         self.handled_pos = set()
@@ -155,6 +158,9 @@ class ShiftAgent:
     def state(self):
         return {"type": "shift_agent", "enabled": self.enabled, "active": self.active, "ready": True, "objectives": [o.__dict__ for o in self.objectives],
                 "model": MODEL, "goal": self.goal, "goal_by": self.goal_by, "goal_at": self.goal_at, "plan": self.plan,
+                "plan_source": self.plan_source, "not_covered": self.not_covered,
+                "planner": {"llm": GoalPlanner.available(), "model": GoalPlanner.model() if GoalPlanner.available() else None,
+                            "error": self.goal_llm.last_error or None},
                 "busy": self.busy, "error": self.error, "cost_usd": round(self.cost_usd, 4),
                 "metrics": self.metrics(), "tools": [{"name": k, "ar": v[0], "desc": v[1], "target": v[2],
                                                       "used": self.tool_counts.get(k, 0)} for k, v in TOOL_INFO.items()],
@@ -198,8 +204,11 @@ class ShiftAgent:
     def set_goal(self, goal, by="manager"):
         goal = (goal or "").strip()[:600] or DEFAULT_GOAL
         self.goal, self.goal_by, self.goal_at = goal, by, _now()
-        self.objectives = self.parser.parse(goal)
-        self.plan = [{"n": i + 1, "key": o.key, "step": o.title_ar, "status": "todo"} for i, o in enumerate(self.objectives)]
+        cached = self.goal_llm.cache.get(goal)          # this goal was already planned by Gemini: reuse that plan
+        if cached:
+            self._use_plan(cached[0], "gemini", cached[1])
+        else:                                           # instant plan now; refine_goal() asks Gemini right after
+            self._use_plan(self.parser.parse(goal), "keywords", [])
         self.done_keys = {}
         self.healthy = True
         self.inbox.append({"ts": _now(), "clock": self._clock(), "event": "new_goal", "goal": goal, "by": by})
@@ -207,6 +216,44 @@ class ShiftAgent:
             self.decisions.record("shift_agent", "goal", f"Goal from {by}: {goal[:120]}", [], "planning", "low")
         if self._wake:
             self._kick()
+
+    def _use_plan(self, objectives, source, not_covered):
+        self.objectives, self.plan_source, self.not_covered = objectives, source, list(not_covered or [])
+        self.plan = [{"n": i + 1, "key": o.key, "step": o.title_ar, "why": o.why, "status": "todo"}
+                     for i, o in enumerate(self.objectives)]
+        self.plan += [{"n": len(self.plan) + i + 1, "key": "not_covered", "step": f"⚠️ مش ضمن قدرات الوكيل: {x}",
+                       "why": "Gemini: جزء من الهدف ما في أداة بتغطيه، للمدير", "status": "manager"}
+                      for i, x in enumerate(self.not_covered)]
+
+    async def refine_goal(self):
+        """Ask Gemini to split the current goal into steps (in a worker thread: the café never waits for the
+        network). If it answers, its plan replaces the keyword plan; if not, the keyword plan stays."""
+        goal = self.goal
+        if not goal or self.plan_source == "gemini" or not GoalPlanner.available():
+            return False
+        try:
+            res = await asyncio.to_thread(self.goal_llm.plan, goal)
+        except Exception as e:
+            self.goal_llm.last_error = str(e)[:160]
+            res = None
+        if goal != self.goal:                       # the manager wrote another goal meanwhile
+            return False
+        if not res:
+            if self.decisions:
+                self.decisions.record("shift_agent", "goal_plan", "Gemini unavailable: keyword plan kept",
+                                      [self.goal_llm.last_error or ""], "planning", "low")
+            return False
+        self._use_plan(res[0], "gemini", res[1])
+        self.tool_counts["goal_plan"] = self.tool_counts.get("goal_plan", 0) + 1
+        focus = [o.key for o in res[0] if o.why.startswith("🧠")]
+        if self.decisions:
+            self.decisions.record("shift_agent", "goal_plan", f"Gemini split the goal into {len(focus)} steps: {', '.join(focus)}",
+                                  [f"not covered: {x}" for x in res[1]], "planning", "low")
+        self.inbox.append({"ts": _now(), "clock": self._clock(), "event": "new_goal", "goal": goal, "by": "gemini plan"})
+        if self._wake:
+            self._kick()
+        await self.push()
+        return True
 
     def observe(self, reaction):
         """Every reaction on the panel passes here; important ones wake the agent."""
@@ -231,6 +278,10 @@ class ShiftAgent:
                 t["status"] = "expired"
         if not self.goal:
             self.set_goal(DEFAULT_GOAL, by="default (day start)")
+            try:                                   # Gemini plans the default goal once (cached after that)
+                asyncio.get_running_loop().create_task(self.refine_goal())
+            except RuntimeError:
+                pass
         else:
             self.wake("day started")
         self._last_review = self._clock_min()
@@ -1139,6 +1190,11 @@ class ShiftAgent:
     async def _demo_decide(self, aid):
         a = self.approvals.get(aid)
         if a and a["status"] == "pending":
+            day = self.day
+            if day and hasattr(day, "demo_manager_may_sign") and not day.demo_manager_may_sign():
+                if day.running:              # a person is watching the dashboard: the decision is theirs
+                    day.later(15, self._demo_decide, aid)
+                return
             self.decide(aid, "approve", "المدير وافق (محاكاة)", by="manager (demo)")
 
     def _clearance_offer(self, a):
@@ -1321,7 +1377,9 @@ def make_shift_router(shift: ShiftAgent) -> APIRouter:
         shift.start()
         shift.set_goal(body.goal, by="manager")
         await shift.push()
-        return {"ok": True, "goal": shift.goal, "active": shift.active,
+        await shift.refine_goal()                     # Gemini splits the goal (falls back to keywords)
+        return {"ok": True, "goal": shift.goal, "active": shift.active, "plan_source": shift.plan_source,
+                "plan": shift.plan[:12], "not_covered": shift.not_covered,
                 "note": None if shift.active else "Agent is switched off"}
 
     @router.post("/api/shift/wake")
