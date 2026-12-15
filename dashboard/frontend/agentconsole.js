@@ -116,16 +116,18 @@ window.AgentConsole = (() => {
           <div class="ac-box"><h4>🎛️ شو بيتحكم فيه</h4><div class="ac-ctl"></div></div>
         </div>
       </div>
+      <div class="ac-box"><h4>🎯 أعطِ الوكيل هدف</h4>
+        <div class="sub">اكتب أي هدف بكلامك (عربي، لهجة، أو إنجليزي)، مثلاً: "بدي المطبخ ما يتأخر أكثر من 10 دقائق وانتبه للحليب لا يخلص". الوكيل بيقسّمه لخطوات بنفسه وبيبلّش ينفّذ.</div>
+        <textarea class="ac-goal" rows="2" style="width:100%"></textarea>
+        <div class="ac-row"><button class="pri ac-set">🎯 أعطِ الهدف للوكيل</button><button class="ac-def">رجّع الهدف الافتراضي</button></div>
+        <div class="ac-psrc ac-muted" style="margin:6px 0"></div><div class="ac-myplan" style="display:grid;gap:6px"></div></div>
       <div class="ac-box"><h4>⚡ قراراته لحظة بلحظة</h4><div class="sub">كل قرار: الساعة · شو عمل · ليش · الأداة اللي استعملها · وهل تأكد إنه صار</div><div class="ac-feed"></div></div>
       <details class="ac-more"><summary>🏁 شروط المسابقة للوكيل (مع الدليل الحي) · 📏 أداؤه</summary>
         <div class="ac-gate" style="margin-top:8px"></div><div class="ac-kpis" style="margin-top:8px"></div></details>
       <details class="ac-more"><summary>🧰 كل أدوات الوكيل · 🗺️ أهدافه الدائمة</summary>
         <div class="ac-cols" style="margin-top:8px"><table class="ac-tools"></table><div class="ac-plan"></div></div></details>
-      <details class="ac-more"><summary>✍️ تعليمات إضافية للوكيل (اختياري) · 📄 التقارير</summary>
-        <div class="sub" style="margin-top:8px">مثلاً: "خلّي الطاولات تتنظف خلال 3 دقائق وتقرير كل ساعة". الوكيل بيضيفها لشغله، وبيضل يراقب كل شي.</div>
-        <textarea class="ac-goal"></textarea>
-        <div class="ac-row"><button class="pri ac-set">أضف التعليمات</button><button class="ac-def">رجّع الافتراضي</button>
-          <button class="ac-wake">راجع الوضع هلأ</button><button class="ac-rep">📄 تقرير الآن</button><button class="ac-week">📈 تقرير أسبوعي</button>
+      <details class="ac-more"><summary>📄 التقارير · 🔁 التشغيل التلقائي</summary>
+        <div class="ac-row" style="margin-top:8px"><button class="ac-wake">راجع الوضع هلأ</button><button class="ac-rep">📄 تقرير الآن</button><button class="ac-week">📈 تقرير أسبوعي</button>
           <label class="ac-row ac-muted"><input type="checkbox" class="ac-auto"> 🔁 أيام متتالية تلقائياً</label></div>
         <div class="ac-reports ac-muted"></div></details>
       <div class="ac-msg ac-muted"></div></div>`;
@@ -200,6 +202,17 @@ window.AgentConsole = (() => {
         const o = objs.find((x) => x.key === p.key) || {}, [ic, lab] = ST[p.status] || ["", p.status];
         return `<div class="ac-obj"><b>${ic}</b><div>${esc(p.step)}<small>${esc(o.why || "")}</small></div><span class="ac-pill ${p.status}">${lab}</span></div>`;
       }).join("");
+      // the goal's own steps (what Gemini took from the goal + what no tool covers), shown under the goal box
+      const pl = s.planner || {};
+      $(".ac-psrc").innerHTML = s.plan_source === "gemini"
+        ? `🧠 الخطة من <b>Gemini</b> (${esc(pl.model || "")}): قسّم الهدف لخطوات من أدوات الوكيل الحقيقية`
+        : pl.llm ? `⏳ الخطة الحالية بالكلمات المفتاحية${pl.error ? " (Gemini ما رد: " + esc(pl.error) + ")" : "، Gemini بيخطط…"}`
+        : "📝 الخطة بالكلمات المفتاحية (ما في مفتاح Gemini على هالجهاز)";
+      const mine = (s.plan || []).filter((p) => p.key === "not_covered" || /^🧠|^من كلمات الهدف/.test(p.why || ""));
+      $(".ac-myplan").innerHTML = mine.map((p, i) => {
+        const [ic, lab] = p.key === "not_covered" ? ["⚠️", "للمدير"] : ST[p.status] || ["", p.status];
+        return `<div class="ac-obj"><b>${p.key === "not_covered" ? ic : i + 1}</b><div>${esc(p.step)}<small>${esc(p.why || "")}</small></div><span class="ac-pill ${p.status}">${lab}</span></div>`;
+      }).join("") + `<small class="ac-muted">+ ${Math.max(0, (s.plan || []).length - mine.length)} مهمة دائمة بيضل يراقبها (انسكاب، مخزون، حجوزات…)</small>`;
       const ext = (s.tools || []).filter((t) => t.used && !["decision_log", "footfall_analyze"].includes(t.name));
       const ap = m.approvals || {};
       const gate = [
@@ -227,7 +240,8 @@ window.AgentConsole = (() => {
       try { const r = await fn(); $(".ac-msg").textContent = ok(r); } catch (e) { $(".ac-msg").textContent = "⚠️ " + e.message; }
       load();
     }
-    $(".ac-set").onclick = () => act(() => api("/api/shift/goal", { goal: $(".ac-goal").value }), () => { typed = false; return "✓ الوكيل استلم التعليمات وضافها لشغله"; });
+    $(".ac-set").onclick = () => { $(".ac-psrc").textContent = "⏳ الوكيل بيخطط…"; act(() => api("/api/shift/goal", { goal: $(".ac-goal").value }), (r) => { typed = false;
+      return r.plan_source === "gemini" ? "✓ Gemini قسّم الهدف لخطوات، والوكيل بلّش ينفّذ" : "✓ الوكيل استلم الهدف (خطة بالكلمات المفتاحية)"; }); };
     $(".ac-def").onclick = () => act(() => api("/api/shift/goal", { goal: "" }), () => { typed = false; return "✓ رجع لشغل الوردية الكامل"; });
     $(".ac-wake").onclick = () => act(() => api("/api/shift/wake", {}), () => "✓ الوكيل بيراجع الوضع");
     $(".ac-rep").onclick = () => act(() => api("/api/shift/report", { period: "shift" }), (r) => { window.open(r.url, "_blank"); return "✓ " + r.file; });
