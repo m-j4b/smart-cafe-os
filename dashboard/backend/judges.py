@@ -247,7 +247,7 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
         if ev.event == "water_served":                   # Unity put the bottle down itself: bill + stock, once per visit
             t_ = (ev.table or "").upper()
             if day.running and t_ and t_ not in day.water_served:
-                day.serve_water(t_, int(p.get("guests") or 1), p.get("staff_id"), from_unity=True)
+                day.serve_water(t_, int(p.get("guests") or p.get("qty") or 1), p.get("staff_id"), from_unity=True)
             return {"ok": True}
         if ev.event == "call_answered":                  # the 3D waiter reached the table: close the guest's call
             t_ = (ev.table or "").upper()
@@ -516,7 +516,7 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
                                "text_ar": "Unity لم يرد على «بدء يوم طبيعي»، فالخادم يحاكي اليوم بوضع التجربة"})
             await day.push(force=True)
 
-    async def day_action(action, speed=None, use_agent=False, origin="dashboard", clock=None, fresh=True):
+    async def day_action(action, speed=None, use_agent=False, origin="dashboard", clock=None, fresh=True, force_demo=False):
         """One control for the day, used by the dashboard button AND by Unity's own Play / Start Day.
         With Unity connected, the 3D scene is the café: Unity gets the command and plays the guests."""
         if action == "start" and origin == "unity" and day.running and clock is None:
@@ -524,7 +524,7 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
             # never throw away the day's guests, orders and sales
             clock, fresh, speed, use_agent = day.clock, False, day.speed, day.use_agent
         if action == "start":
-            mode = "unity" if hub.unity else "demo"
+            mode = "unity" if hub.unity and not force_demo else "demo"
             speed = speed if speed in SPEEDS else 2
             open_at = hhmm(clock) if clock is not None else "07:00"
             cmd = {"type": "command", "id": hub.next_id(), "scenario": "start_normal_day", "table": None,
@@ -567,13 +567,70 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
     router.autopilot = os.getenv("CAFE_AUTOPILOT", "0") == "1"
 
     async def next_day():
-        if not router.autopilot:
+        if not router.autopilot or router.skip.get("running"):
             return
         await asyncio.sleep(float(os.getenv("CAFE_AUTOPILOT_GAP_S", "20")))
         if router.autopilot and not day.running:
             await day_action("start", day.speed, day.use_agent, "autopilot")
 
     day.on_finished = next_day
+
+    # ---------------- "skip N working days": the café really works N days through the agent, fast ----------------
+    router.skip = {"running": False, "done": 0, "total": 0, "days": [], "error": ""}
+
+    class SkipBody(BaseModel):
+        days: int = 10
+
+    async def run_skip(n):
+        sk = router.skip
+        try:
+            if day.running:
+                await day.stop(quiet=True)
+            await hub.to_unity({"type": "command", "id": hub.next_id(), "scenario": "fast_forward", "status": "start",
+                                "days": n, "table": None, "ts": _now()})
+            for i in range(n):
+                if not sk["running"]:
+                    break
+                day.turbo = True
+                await day_action("start", 20, day.use_agent, "skip_days", force_demo=True)
+                while day.running:
+                    await asyncio.sleep(0.2)
+                day.turbo = False
+                row = day.last_books or {}
+                sk["done"] = i + 1
+                sk["days"].append({k: row.get(k) for k in ("date", "weekday_ar", "guests", "orders", "revenue_jod",
+                                                         "net_profit_jod", "walkouts", "avg_wait_min")})
+                await hub.to_dash({"type": "skip_progress", **sk, "ts": _now()})
+        except Exception as e:
+            sk["error"] = str(e)[:200]
+        finally:
+            day.turbo = False
+            sk["running"] = False
+            await hub.to_unity({"type": "command", "id": hub.next_id(), "scenario": "fast_forward", "status": "done",
+                                "days": sk["done"], "table": None, "ts": _now()})
+            await hub.to_dash({"type": "skip_progress", **sk, "ts": _now()})
+            lines = [f"📅 {d['date']} {d.get('weekday_ar') or ''}: {d.get('guests')} زبون · {d.get('orders')} طلب · "
+                     f"صافي {d.get('net_profit_jod')} د.أ" for d in sk["days"]]
+            await react(None, "days_skipped", None, f"⏩ الوكيل شغّل الكافيه {sk['done']} أيام عمل كاملة",
+                        lines[-10:] + ["📈 كل الأيام انحفظت بالتقارير وملف Excel (مكتوب عليها تخطي سريع)"], "ok", "day", ("all",))
+
+    @router.post("/api/judges/skip")
+    async def skip_days(body: SkipBody):
+        if router.skip.get("running"):
+            raise HTTPException(409, "التخطي شغال هلأ")
+        n = max(1, min(int(body.days), 30))
+        router.skip.update(running=True, done=0, total=n, days=[], error="")
+        spawn(run_skip(n))
+        return {"ok": True, **router.skip}
+
+    @router.get("/api/judges/skip")
+    def skip_status():
+        return router.skip
+
+    @router.post("/api/judges/skip/stop")
+    async def skip_stop():
+        router.skip["running"] = False
+        return router.skip
 
     class AutopilotBody(BaseModel):
         on: bool
@@ -690,6 +747,33 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
     async def set_autopilot(on):
         return await autopilot(AutopilotBody(on=on))
 
+    # ---------------- every control of the 3D café comes from the dashboard ----------------
+    SCENE = {"morning": "day_mode", "evening": "night_mode", "normal": "set_normal", "peak": "set_peak"}
+    VIOLATIONS = {"no_hairnet": "بدون شبكة شعر", "no_gloves": "بدون كفوف", "no_uniform": "بدون زي"}
+
+    class SceneBody(BaseModel):
+        action: str                       # morning | evening | normal | peak | uniform_violation
+        staff_id: str | None = None
+        violation: str | None = None
+        seconds: int = 60
+
+    @router.post("/api/judges/scene")
+    async def scene(body: SceneBody):
+        if body.action in SCENE:
+            r = await scenario(SCENE[body.action])
+            return {**r, "ar": {"morning": "صباح", "evening": "مسا", "normal": "زحمة عادية", "peak": "وقت ذروة"}[body.action]}
+        if body.action == "uniform_violation":
+            if body.violation not in VIOLATIONS or not body.staff_id:
+                raise HTTPException(400, f"violation must be one of {list(VIOLATIONS)} with a staff_id")
+            cmd = {"type": "command", "id": hub.next_id(), "scenario": "uniform_violation", "table": None,
+                   "staff_id": body.staff_id.upper(), "violation": body.violation, "seconds": body.seconds, "ts": _now()}
+            if not hub.unity:
+                return {"ok": False, "mode": "none", "command": cmd, "error": "Unity مش متصل: المخالفة بتنشاف بس بالمشهد ثلاثي الأبعاد"}
+            hub.commands[cmd["id"]] = cmd
+            await hub.to_unity(cmd)
+            return {"ok": True, "mode": "unity", "command": cmd, "ar": f"{body.staff_id.upper()} {VIOLATIONS[body.violation]}"}
+        raise HTTPException(400, "action must be morning, evening, normal, peak or uniform_violation")
+
     router.scenario = scenario
     router.set_autopilot = set_autopilot
     router.scenario_ids = lambda: list(scenarios)
@@ -703,6 +787,7 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
 
     U_STATE = {"free": "Clean", "occupied": "Occupied", "dirty": "Needs Cleaning", "spill": "Spill Alert",
                "lost": "Left Behind"}
+    router.U_STATE = U_STATE
 
     assists = {}
 

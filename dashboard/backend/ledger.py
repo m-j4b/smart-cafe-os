@@ -83,7 +83,7 @@ class Ledger:
         net = gross - waste - comp - wages - fixed - fees
         waits = s.get("wait_min") or []
         row = {"date": today, "weekday": day.today.weekday(), "weekday_ar": WEEKDAY_AR[day.today.weekday()],
-               "source": "اليوم لحد هلأ" if partial else "يوم حقيقي بالمحاكاة",
+               "source": "اليوم لحد هلأ" if partial else ("تخطي سريع" if getattr(day, "turbo", False) else "يوم حقيقي بالمحاكاة"),
                "groups": s.get("groups", 0), "guests": s.get("guests", 0), "orders": len(orders),
                "avg_ticket_jod": round(revenue / len(orders), 2) if orders else 0,
                "revenue_jod": revenue, "water_jod": water, "cogs_jod": round(cogs, 2), "gross_profit_jod": round(gross, 2),

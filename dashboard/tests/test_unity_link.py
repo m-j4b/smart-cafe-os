@@ -199,3 +199,26 @@ def test_second_unity_only_watches():
             pass
     assert client.get("/sim", follow_redirects=False).status_code in (200, 307)
     judges_router.day.status_ == "running" and client.post("/api/judges/day", json={"action": "stop"})
+
+
+def test_world_state_and_skip_days():
+    """One café state for every screen and Unity; "skip days" really runs the days through the agent and books them."""
+    import time as _t
+    from backend.app import ledger
+    with TestClient(app) as client:
+        _world_and_skip(client, ledger, _t)
+
+
+def _world_and_skip(client, ledger, _t):
+    w = client.get("/api/world").json()
+    assert w["type"] == "world_state" and len(w["tables"]) == 14 and {"state", "guests", "orders", "lamp"} <= set(w["tables"][0])
+    assert client.post("/api/judges/scene", json={"action": "peak"}).status_code == 200
+    assert client.post("/api/judges/scene", json={"action": "uniform_violation", "staff_id": "K1", "violation": "x"}).status_code == 400
+    before = len([d for d in ledger.days if d["source"] == "تخطي سريع"])
+    assert client.post("/api/judges/skip", json={"days": 1}).json()["running"]
+    t0 = _t.time()
+    while client.get("/api/judges/skip").json()["running"] and _t.time() - t0 < 90:
+        _t.sleep(0.5)
+    k = client.get("/api/judges/skip").json()
+    assert k["done"] == 1 and k["days"][0]["guests"] > 0 and not k["error"], k
+    assert len([d for d in ledger.days if d["source"] == "تخطي سريع"]) == before + 1

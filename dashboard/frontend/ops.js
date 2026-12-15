@@ -130,8 +130,15 @@ window.LiveOps = (() => {
         <input class="lo-in lo-time" type="time" value="19:00" style="width:110px"><button class="lo-book">احجز</button>
         <span class="lo-arr"></span></div>
       <div class="lo-row"><b>☕ موظف يطلب بريك:</b> <span class="lo-brk"></span></div>
-      <div class="lo-row"><b>📅 اليوم:</b><button data-day="start">▶️ ابدأ</button><button data-day="pause">⏸</button><button data-day="resume">⏯</button>
+      <div class="lo-row"><b>📅 اليوم:</b><button data-day="start">▶️ ابدأ يوم</button><button data-day="pause">⏸</button><button data-day="resume">⏯</button>
+        <button data-day="stop">⏹ سكّر</button>
         <button data-speed="1">×1</button><button data-speed="5">×5</button><button data-speed="20">×20</button><span class="lo-res lo-clock"></span></div>
+      <div class="lo-row"><b>⏩ إثبات الوكيل:</b><button class="act" data-skip="10">⏩ تخطي 10 أيام عمل</button>
+        <span class="lo-res lo-skip">الوكيل بيشغّل الكافيه 10 أيام كاملة بسرعة (قرارات، طلبات، مخزون، حسابات) وكلها بتنحفظ بالتقارير</span></div>
+      <div class="lo-row"><b>🎥 المشهد:</b><button data-scene="morning">🌅 صباح</button><button data-scene="evening">🌙 مسا</button>
+        <button data-scene="normal">👥 زحمة عادية</button><button data-scene="peak">🔥 وقت ذروة</button></div>
+      <div class="lo-row"><b>🦺 مخالفة زي (60 ث):</b><button data-viol="K1:no_hairnet">K1 بدون شبكة</button><button data-viol="K2:no_gloves">K2 بدون كفوف</button>
+        <button data-viol="H1:no_gloves">H1 بدون كفوف</button><button data-viol="H2:no_uniform">H2 بدون زي</button></div>
       <div class="lo-msg"></div></div>`;
     const $ = (s) => el.querySelector(s);
     const msg = (t) => ($(".lo-msg").textContent = t);
@@ -178,6 +185,23 @@ window.LiveOps = (() => {
           const r = await api(`/api/host/reservations/${b.dataset.arrive}/arrive`, {}); msg("✓ " + (r.note || "صاحب الحجز وصل"));
         } else if (b.dataset.brk) {
           await api(`/api/staff/${b.dataset.brk}/break_request`, { reason: "طلب من الحكم" }); msg(`✓ ${b.dataset.brk} طلب بريك: الوكيل بيقيّم`);
+        } else if (b.dataset.skip) {
+          b.disabled = true;
+          await api("/api/judges/skip", { days: +b.dataset.skip });
+          const poll = setInterval(async () => {
+            const k = await api("/api/judges/skip");
+            $(".lo-skip").textContent = k.running ? `⏳ يوم ${k.done + 1} من ${k.total}…` :
+              `✓ خلص ${k.done} أيام: ${k.days.reduce((a, d) => a + (d.guests || 0), 0)} زبون · صافي ${k.days.reduce((a, d) => a + (d.net_profit_jod || 0), 0).toFixed(0)} د.أ · شوف تبويب التقارير`;
+            if (!k.running) { clearInterval(poll); b.disabled = false; }
+          }, 1500);
+          msg("⏩ بدأ التخطي: الوكيل شغال");
+        } else if (b.dataset.scene) {
+          const r = await api("/api/judges/scene", { action: b.dataset.scene });
+          msg(r.ok ? `✓ ${r.ar}` : `⚠️ ${r.error}`);
+        } else if (b.dataset.viol) {
+          const [staff_id, violation] = b.dataset.viol.split(":");
+          const r = await api("/api/judges/scene", { action: "uniform_violation", staff_id, violation });
+          msg(r.ok ? `✓ ${r.ar}: شوف الكاميرا والوكيل` : `⚠️ ${r.error}`);
         } else if (b.dataset.day) {
           await api("/api/judges/day", { action: b.dataset.day, speed: 2 }); msg("✓ " + b.textContent);
         } else if (b.dataset.speed) {

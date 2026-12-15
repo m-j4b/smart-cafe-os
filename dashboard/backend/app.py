@@ -4,9 +4,10 @@ Run from the dashboard folder:
     uvicorn backend.app:app --port 8000
 Then open http://127.0.0.1:8000
 """
-from datetime import date, timedelta  # noqa: E402
+from datetime import date, datetime, timedelta  # noqa: E402
 import asyncio
 import base64
+import json
 import os
 import secrets
 from pathlib import Path
@@ -586,6 +587,8 @@ def _close_books(partial=False):
     d = judges_router.day
     row = ledger.close_day(d, data, pantry, procurement, watches, desk, partial=partial)
     if not partial:
+        d.last_books = row
+    if not partial:
         from .shift_agent import REPORTS_DIR
         tomorrow = d.today + timedelta(days=1)
         made = []
@@ -970,6 +973,45 @@ if hasattr(data, "lamp_for"):
     data.lamp_for = lambda tid: lamps.current.get(tid)
 
 
+def world_state():
+    """THE café state (one source of truth). The server owns it; every screen reads it and Unity applies it.
+    Who may change a table: cameras (YOLO) first, then the 3D scene's own report (unity_state) for tables
+    no camera sees, then the server's own day (demo, no Unity). Guests, orders and lamps come from here."""
+    d = judges_router.day
+    st = d.status()
+    orders = {}
+    since = d.started_real if d.running else None
+    for o in data.get_orders(None, False) if since else []:   # closed café: no open tabs on the floor
+        if o.get("source") == "table_open" or (o.get("created_at") or "") < since:
+            continue
+        orders.setdefault(o["table_id"], []).append(o)
+    covers = lambda t: bool(judges_router.day.vision_covers(t)) if hasattr(judges_router.day, "vision_covers") else False
+    tables = []
+    for t in data.get_tables():
+        tid = t["table_id"]
+        lamp = lamps.current.get(tid) or {}
+        open_o = orders.get(tid, [])
+        party = d.parties.get(tid) or {}
+        tables.append({"table": tid, "state": {v: k for k, v in judges_router.U_STATE.items()}.get(t["state"], "free"),
+                       "state_server": t["state"], "guests": int(t.get("guests") or 0), "seats": t.get("seats"),
+                       "persona": (party.get("persona") or {}).get("id"),
+                       "orders": [{"order_id": o["order_id"], "status": o["status"], "prep": o.get("prep_status"),
+                                   "items": [i.get("item_code") for i in o.get("items", [])]} for o in open_o],
+                       "lamp": lamp.get("state"), "lamp_hex": lamp.get("hex"),
+                       "source": "camera" if covers(tid) else ("unity" if judges_router.hub.unity else "server")})
+    return {"type": "world_state", "day": {k: st.get(k) for k in ("status", "clock", "date", "weekday_ar", "speed", "mode")},
+            "open": d.running, "tables": tables, "ts": datetime.now().isoformat(timespec="seconds")}
+
+
+_world_sig = {}
+
+
+@app.get("/api/world")
+def world_view():
+    """The single picture every panel and the 3D café share."""
+    return world_state()
+
+
 @app.on_event("startup")
 async def _lamp_loop():
     loop = asyncio.get_running_loop()
@@ -983,6 +1025,16 @@ async def _lamp_loop():
         n = 0
         while True:
             n += 1
+            if n % 2 == 0 and judges_router.hub.unity:   # the whole café state: Unity applies it (no local day of its own)
+                try:
+                    w = world_state()
+                    sig = json.dumps([w["open"], w["day"]["status"], [(x["table"], x["state"], x["guests"], x["lamp"],
+                                      len(x["orders"])) for x in w["tables"]]])
+                    if sig != _world_sig.get("s") or n % 10 == 0:
+                        _world_sig["s"] = sig
+                        await judges_router.hub.to_unity(w)
+                except Exception as e:
+                    print("world_state skipped:", e)
             if n % 5 == 0 and lamps.current:         # full picture every 5 s: Unity, dashboard and Arduino never drift
                 await judges_router.hub.to_unity({"type": "table_lamps", "lamps": [
                     {k: l[k] for k in ("table", "state", "rgb", "hex", "pattern")} for l in lamps.current.values()]})

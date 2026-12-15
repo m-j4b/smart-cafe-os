@@ -58,6 +58,8 @@ class DayEngine:
         self.vision_live = lambda: False     # app.py: True while the cameras decide table states
         self.shift = None                    # app.py: ShiftAgent (goal-driven Claude agent); owns the floor when active
         self.on_finished = None              # judges.py: autopilot starts the next day
+        self.turbo = False                   # "skip 10 working days": real days, no waiting
+        self.last_books = None               # the books row of the last closed day
         self.calendar = Calendar()           # the simulated date: weekday drives the customer flow
         self.footfall = Footfall()           # every group that walks in (door camera), the agent learns peaks from it
         self.today = self.calendar.date
@@ -233,16 +235,22 @@ class DayEngine:
     async def _run(self):
         try:
             while self.status_ in ("running", "paused"):
-                await asyncio.sleep(TICK_S)
+                await asyncio.sleep(0.02 if self.turbo else TICK_S)
                 if self.status_ != "running":
                     continue
                 rate = self.speed * (JOURNEY_RATE if self.journey_live else 1)
-                target = min(self.clock + TICK_S * BASE_SIM_MIN_PER_S * rate, CLOSE_MIN)
+                step = 15 if self.turbo else TICK_S * BASE_SIM_MIN_PER_S * rate   # turbo: "skip days" runs the whole day
+                target = min(self.clock + step, CLOSE_MIN)
                 minute = int(self.clock)
                 while minute < int(target):
                     minute += 1
                     self.clock = float(minute)
                     await self._minute(minute)
+                    if self.turbo and self.shift and minute % 10 == 0 and getattr(self.shift, "active", False):
+                        try:                         # the agent still decides every ~10 café minutes, in step with the clock
+                            await self.shift._run_once("cycle")
+                        except Exception:
+                            pass
                     if self.status_ != "running":
                         break
                 self.clock = max(self.clock, target) if self.status_ == "running" else self.clock
@@ -793,7 +801,7 @@ class DayEngine:
 
     # ---------------- water at seating, closing time, watches ----------------
     def serve_water(self, table, guests, staff=None, from_unity=False):
-        """Like real cafés in Jordan: a bottle of water lands on the table as soon as people sit (one per 3 guests),
+        """Like real cafés in Jordan: a bottle of water lands on the table as soon as people sit (one per guest),
         and goes on the bill as the table-opening charge. Stock comes from the pantry like any item."""
         if table in self.water_served or not self.running:
             return None
@@ -801,7 +809,7 @@ class DayEngine:
         w = menu.get(WATER_CODE)
         if not w or (w.get("stock_qty") or 0) <= 0:
             return None
-        qty = max(1, math.ceil(int(guests or 1) / 3))
+        qty = max(1, int(guests or 1))
         qty = min(qty, int(w.get("stock_qty") or qty))
         try:
             res = self.data.create_order(table, [{"item_code": WATER_CODE, "qty": qty, "auto": "فتح طاولة"}], 0.0,
