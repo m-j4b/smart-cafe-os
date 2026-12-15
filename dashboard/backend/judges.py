@@ -232,6 +232,19 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
                            lines, "warn" if pending else "ok", source, ("tables", "approvals", "menu", "audit"),
                            {"order_id": o["order_id"], "approval_id": sub.get("approval_id"), "via": via})
 
+    ACTIVITY = {"customer_entered", "door_event", "guest_seated", "order_placed", "call_staff", "bill_requested",
+                "water_served", "waitlist_join", "occupancy"}
+    open_lock = asyncio.Lock()
+
+    async def ensure_open(origin):
+        """The café is never 'closed' on one screen and serving on another: any guest activity (Unity, the guest
+        menu) while no day runs opens today's day, and Unity (if connected) joins it."""
+        async with open_lock:
+            if not day.running and not router.skip.get("running"):
+                await day_action("start", day.speed if day.speed in SPEEDS else 1, day.use_agent, f"activity:{origin}")
+
+    router.ensure_open = ensure_open
+
     async def handle_event(ev: SimEvent, source: str):
         cmd = hub.commands.get(ev.command_id or "", {})
         table = (ev.table or cmd.get("table") or "").upper() or None
@@ -240,6 +253,8 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
         p = ev.payload or {}
         persona = personas.get(p.get("persona") or (cmd.get("persona") or {}).get("id") or "") or {}
         safe_log("SIM_EVENT", sim_event=ev.event, table_id=table, source=source, command_id=ev.command_id)
+        if not day.running and ev.event in ACTIVITY and not router.skip.get("running"):
+            await ensure_open(source)           # people in the café = the café is open: one state everywhere
         if ev.event == "waitlist_join":                  # Unity: a group found no table and took a table pager
             if day.running:
                 day.waitlist_join(int(p.get("guests") or 2), p.get("needs") or [], p.get("group_id"), source)
@@ -535,6 +550,8 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
             safe_log("JUDGE_DAY", action="start", mode=mode, speed=speed, command_id=cmd["id"], origin=origin)
             await day.start(cmd["id"], mode, speed, use_agent, clock=clock, fresh=fresh)
             cmd["day"].update(day.day_info())        # date, weekday and the hourly customer flow for Unity
+            cmd["clock"] = cmd["day"]["clock"] = hhmm(day.clock)   # Unity starts at the server's current time
+            cmd["day"]["sim_min_per_s"] = day.sim_min_per_s()
             if mode == "unity":
                 hub.pending[cmd["id"]] = cmd
                 await hub.to_unity({k: v for k, v in cmd.items() if k != "use_agent"})
@@ -572,7 +589,7 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
             return
         await asyncio.sleep(float(os.getenv("CAFE_AUTOPILOT_GAP_S", "20")))
         if router.autopilot and not day.running:
-            await day_action("start", day.speed, day.use_agent, "autopilot")
+            await ensure_open("autopilot")
 
     day.on_finished = next_day
 

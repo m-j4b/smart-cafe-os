@@ -664,6 +664,29 @@ if hasattr(data, "eta_hook"):
 @app.on_event("startup")
 async def _watch_loop_ref():
     _loop_ref["loop"] = asyncio.get_running_loop()
+    if os.getenv("CAFE_ALWAYS_ON", "1") == "1":
+        asyncio.ensure_future(_always_on())
+
+
+async def _always_on():
+    """The café runs on its own, day after day, with or without Unity or a browser: open -> close -> next day.
+    Unity joining just mirrors the live day (world_state)."""
+    gap = float(os.getenv("CAFE_AUTOPILOT_GAP_S", "20"))
+    closed_at = None
+    await asyncio.sleep(float(os.getenv("CAFE_ALWAYS_ON_BOOT_S", "5")))
+    while True:
+        try:
+            d = judges_router.day
+            if d.running or judges_router.skip.get("running"):
+                closed_at = None
+            else:
+                closed_at = closed_at or asyncio.get_running_loop().time()
+                if asyncio.get_running_loop().time() - closed_at >= (0 if d.status_ == "idle" else gap):
+                    await judges_router.ensure_open("always_on")
+                    closed_at = None
+        except Exception as e:
+            print("always_on:", e)
+        await asyncio.sleep(2)
     if os.getenv("CAFE_CLOSED_START", "1") == "1" and not judges_router.day.running:
         try:                                   # the server starts with the café closed: empty floor map, lamps off
             data.close_floor()

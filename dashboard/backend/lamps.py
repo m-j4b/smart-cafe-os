@@ -158,12 +158,13 @@ class Lamps:
             if closed:                          # café closed: every lamp is off (a lamp test still shows)
                 key = "off"
             ov = self.override.get(tid)
-            if ov and ov[1] > now and (len(ov) < 3 or STATES[ov[0]][3] > STATES[key][3]):
+            if ov and ov[1] > now and (len(ov) < 3 or (not closed and STATES[ov[0]][3] > STATES[key][3])):
                 key = ov[0]          # a lamp test always shows; an agent escalation never hides a worse state
             ar, rgb, pat, _ = STATES[key]
             why = {"reserved": f"حجز {held.get(tid)}", "paged": f"بيجر {paged.get(tid)}"}.get(key, "")
             out[tid] = {"table": tid, "index": self.index(tid), "state": key, "ar": ar, "hex": hexrgb(rgb),
-                        "rgb": list(rgb), "pattern": pat, "why": why, "test": bool(ov and ov[1] > now and len(ov) < 3)}
+                        "rgb": list(rgb), "pattern": pat, "why": why, "test": bool(ov and ov[1] > now and len(ov) < 3),
+                        "tstate": st, "guests": int(t.get("guests") or 0)}
         return out
 
     def tick(self):
@@ -173,7 +174,8 @@ class Lamps:
         for tid, l in new.items():          # hold a more urgent state a few seconds: no flicker between colours
             old = self.current.get(tid)
             if old and not l["test"] and not old["test"] and old["state"] != l["state"] and l["state"] != "off" \
-                    and STATES[l["state"]][3] < STATES[old["state"]][3] and now - old.get("since", now) < HOLD_S:
+                    and STATES[l["state"]][3] < STATES[old["state"]][3] and now - old.get("since", now) < HOLD_S \
+                    and old.get("tstate") == l.get("tstate"):     # the table itself changed: show it at once
                 new[tid] = old
             elif not old or old["state"] != l["state"]:
                 l["since"] = now

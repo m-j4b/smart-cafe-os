@@ -63,6 +63,9 @@ def fmt_qty(q, unit):
     return f"{q:.1f} {UNIT_AR.get(unit, unit)}" if q < 10 else f"{q:.0f} {UNIT_AR.get(unit, unit)}"
 
 
+WATER_ING = "water_330ml"
+
+
 class Pantry:
     def __init__(self, data, book=BOOK_PATH, state_path=STATE_PATH):
         self.data = data
@@ -230,6 +233,11 @@ class Pantry:
         return sum(arrival_curve(d)) * self.group_size
 
     def per_guest(self, code):
+        if code == WATER_ING:                       # every guest gets a bottle at seating (one per guest)
+            return max(1.0, self._per_guest_learned(code))
+        return self._per_guest_learned(code)
+
+    def _per_guest_learned(self, code):
         days = [h for k, h in sorted(self.history.items())[-14:] if h.get("guests", 0) >= 10]
         if len(days) >= 2:
             g = sum(h["guests"] for h in days)
