@@ -4,7 +4,13 @@ import time
 
 from fastapi.testclient import TestClient
 
-from backend.app import app, data, judges_router, lamps, world_state
+from backend.app import app, data, judges_router, lamps, vision_router, world_state
+
+
+def _no_cameras():
+    """This test is about the server's own day: leftovers of camera tests must not decide tables."""
+    vision_router.hub.tables.cams.clear()
+    judges_router.day.scene.clear()
 
 LAMP_FOR = {"Clean": {"free", "reserved", "paged", "ready", "bill", "call", "problem"},
             "Occupied": {"occupied", "ready", "bill", "call", "problem", "paged", "reserved"},
@@ -33,6 +39,7 @@ def _agree(c, open_):
 
 
 def test_one_world_through_a_day():
+    _no_cameras()
     day = judges_router.day
     with TestClient(app) as c:
         if day.running:

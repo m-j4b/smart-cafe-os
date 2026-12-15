@@ -853,6 +853,11 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
         covers = getattr(day, "vision_covers", None)
         cur = {t["table_id"]: t for t in data.get_tables()}
         changed = []
+        now_ = time.time()
+        for u in msg.get("tables") or []:              # what the 3D scene really has: the cameras are checked against it
+            tid_ = str(u.get("table") or "").upper()
+            if tid_:
+                day.scene[tid_] = (U_STATE.get(str(u.get("state") or "").lower()), int(u.get("guests") or 0), now_)
         for u in msg.get("tables") or []:
             tid = str(u.get("table") or "").upper()
             want = U_STATE.get(str(u.get("state") or "").lower())

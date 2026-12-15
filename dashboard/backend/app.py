@@ -9,6 +9,7 @@ import asyncio
 import base64
 import json
 import os
+import time
 import secrets
 from pathlib import Path
 
@@ -606,7 +607,10 @@ judges_router.day.close_books = _close_books
 judges_router.day.spills = Spills(judges_router.day)                 # spills: happen -> seen -> decided -> cleaned -> checked
 judges_router.day.vision_table = lambda t: vision_router.hub.tables.last.get(t) if vision_router.hub.vision_live() else None      # cameras, not timers, say when a table is clean
 judges_router.day.vision_covers = lambda t: vision_router.hub.vision_live() and t in vision_router.hub.tables.best \
-    and t in vision_router.hub.tables.last          # Unity's own table list only fills what the cameras don't see
+    and t in vision_router.hub.tables.last and time.time() - vision_router.hub.tables.last[t].get("ts", 0) <= 15
+# (Unity's own table list fills what the cameras don't see, or no longer see: a slow/stale camera hands the table back)
+vision_router.hub.tables.scene = lambda: judges_router.day.scene
+vision_router.hub.yolo.paused = lambda: bool(judges_router.skip.get("running"))
 # per-staff counters come from the cameras: the system says what happened, YOLO (uniform classes) says who did it
 judges_router.day.host.vision = vision_router.hub.staff
 vision_router.hub.staff.on_credit = lambda sid, kind, table, n: judges_router.day.host.vision_credit(sid, kind, table, n)

@@ -67,6 +67,7 @@ class DayEngine:
         self.on_finished = None              # judges.py: autopilot starts the next day
         self.turbo = False                   # "skip 10 working days": real days, no waiting
         self.last_books = None               # the books row of the last closed day
+        self.scene = {}                      # table -> (state, guests, ts) as the Unity scene reports it
         self.calendar = Calendar()           # the simulated date: weekday drives the customer flow
         self.footfall = Footfall()           # every group that walks in (door camera), the agent learns peaks from it
         self.today = self.calendar.date
@@ -246,7 +247,7 @@ class DayEngine:
     async def _run(self):
         try:
             while self.status_ in ("running", "paused"):
-                await asyncio.sleep(0.02 if self.turbo else TICK_S)
+                await asyncio.sleep(0.05 if self.turbo else TICK_S)       # turbo still lets the web answer
                 if self.status_ != "running":
                     continue
                 rate = self.speed * (JOURNEY_RATE if self.journey_live else 1)

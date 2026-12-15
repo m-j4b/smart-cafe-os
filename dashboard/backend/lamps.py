@@ -150,7 +150,7 @@ class Lamps:
                 cand.append("bill")
             if "call_staff" in k:
                 cand.append("call")
-            if tid in problems:
+            if tid in problems and (t.get("guests") or st == "Occupied"):   # a wrong order only matters while they're here
                 cand.append("problem")
             if st == "Spill Alert":
                 cand.append("spill")

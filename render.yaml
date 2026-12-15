@@ -21,6 +21,8 @@ services:
         value: "1"
       - key: CAFE_YOLO_THREADS
         value: "1"
+      - key: CAFE_YOLO_DUTY
+        value: "0.25"
       - key: CAFE_AUTOPILOT
         value: "1"
       - key: TABLE_TAG_SECRET

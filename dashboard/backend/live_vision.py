@@ -231,6 +231,9 @@ class YoloWorker:
         self._thread = None
         self.max_fps = float(os.getenv("CAFE_YOLO_MAX_FPS", "0"))   # 0 = as fast as the CPU goes
         self._last_run = 0.0
+        self._cool_until = 0.0
+        self.duty = max(0.05, min(1.0, float(os.getenv("CAFE_YOLO_DUTY", "1"))))
+        self.paused = lambda: False      # app: no YOLO while "skip days" runs
 
     @property
     def model_name(self):
@@ -347,6 +350,11 @@ class YoloWorker:
             gap = 1.0 / self.max_fps if self.max_fps > 0 else 0
             if gap and time.time() - self._last_run < gap:        # small server: a few frames a second at most
                 time.sleep(gap - (time.time() - self._last_run))
+            if time.time() < self._cool_until:                    # leave the CPU to the café (web, agent, day)
+                time.sleep(self._cool_until - time.time())
+            if self.paused():
+                time.sleep(1.0)
+                continue
             item = self._next()
             if not item:
                 self._event.wait()
@@ -359,7 +367,11 @@ class YoloWorker:
                     img = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
                 else:
                     img = np.array(Image.open(io.BytesIO(jpg)).convert("RGB"))[:, :, ::-1]
+                t_run = time.time()
                 boxes = self.detect(img)
+                dt = time.time() - t_run                              # on a 0.1-CPU server this is seconds:
+                if self.duty < 1:                                     # YOLO gets at most `duty` of the time
+                    self._cool_until = time.time() + dt * (1 / self.duty - 1)
                 n += 1
                 if time.time() - t0 >= 2:
                     self.fps = n / (time.time() - t0); n, t0 = 0, time.time()

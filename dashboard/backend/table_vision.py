@@ -63,6 +63,7 @@ class TableVision:
         self.cfg = {**CFG, **(cfg or {})}
         self.rois = {}          # camera -> {table: polygon}
         self.best = {}          # table -> [camera, ...]
+        self.scene = lambda: {}  # app: table -> (state, guests, ts) from the 3D scene, to check the cameras against
         self.obs = {}           # table -> {camera: (ts, customers, staff, conf)}
         self.votes = {}         # table -> deque of bool (customers seen)
         self.since = {}         # table -> {"occ": ts|None, "empty": ts|None, "staff": ts|None}
@@ -161,6 +162,11 @@ class TableVision:
             s["empty"] = (s["empty"] or now) if not occupied else None
             s["staff"] = (s["staff"] or now) if (staff and not cust) else None
             state = current_states.get(t)
+            if state == "Occupied":
+                s["visit"] = True                  # people really sat here: cups / a bag left after them mean something
+            after_visit = s.get("visit") or now < s.get("visit_until", 0)
+            sc = (self.scene() or {}).get(t)
+            scene_free = bool(sc and now - sc[2] <= 10 and sc[0] in ("Clean", "Needs Cleaning") and not sc[1])
             self.last[t] = {"customers": cust, "staff": staff, "occupied_vote": f"{sum(vq)}/{len(vq)}",
                             "conf": round(conf, 2), "cameras": cams, "state": state, "cups": things["cup"],
                             "bag": things["bag"], "spill": sum(1 for x in oq if x["spill"]) * 2 > len(oq) if oq else False,
@@ -171,16 +177,21 @@ class TableVision:
                 continue
             if state in LOCKED or state is None:
                 continue
-            if occupied and state != "Occupied" and now - s["occ"] >= c["occupied_min_seconds"]:
+            if occupied and state != "Occupied" and now - s["occ"] >= c["occupied_min_seconds"] * (3 if scene_free else 1):
+                if scene_free and conf < 0.8:
+                    self.last[t]["doubt"] = "الكاميرا شافت شخص بس المشهد بيقول الطاولة فاضية: ما انعدّت"
+                    continue                       # a weak detection the scene contradicts (a chair, a passer-by)
                 changes.append((t, "Occupied", cust, {"conf": round(conf, 2), "reason": "customers_seen"}))
             elif state == "Occupied" and not occupied and now - s["empty"] >= c["empty_min_seconds"]:
                 changes.append((t, "Needs Cleaning", 0, {"reason": "party_left"}))
             elif state == "Needs Cleaning" and s["staff"] and now - s["staff"] >= c["clean_staff_seconds"] and not cups:
+                s["visit"], s["visit_until"] = False, now + 180     # a bag/cup seen just after cleaning still counts
                 changes.append((t, "Clean", 0, {"reason": "staff_cleaned"}))      # and no cup left on it
-            elif state == "Clean" and not occupied and cups and len(oq) >= c["vote_frames"]:
-                changes.append((t, "Needs Cleaning", 0, {"reason": "cups_left"}))  # dishes nobody cleared
+            elif state == "Clean" and not occupied and cups and len(oq) >= c["vote_frames"] and after_visit \
+                    and not scene_free:
+                changes.append((t, "Needs Cleaning", 0, {"reason": "cups_left"}))  # dishes left after real guests
             elif state in ("Clean", "Needs Cleaning") and not occupied and len(oq) >= c["vote_frames"] \
-                    and bag_votes == len(oq):
+                    and bag_votes == len(oq) and after_visit:
                 changes.append((t, "Left Behind", 0, {"reason": "bag_left"}))      # a bag stayed on an empty table
         return changes
 

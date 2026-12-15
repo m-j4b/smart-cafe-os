@@ -89,6 +89,7 @@ def _state(t):
 
 def test_all_cameras_drive_table_states():
     hub = vision_router.hub
+    judges_router.day.scene.clear()                 # no 3D-scene report to check the cameras against here
     _install_fake_yolo(hub.yolo)
     data.set_table_state("T1", "Clean", by="test")
     client = TestClient(app)
