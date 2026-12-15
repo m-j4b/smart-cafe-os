@@ -426,6 +426,53 @@ class MockAdapter(DataAdapter):
                       decision=a["status"], note=note)
         return {**a, "order": self._order_view(a["order_id"])}
 
+    EMPTY_HOLD_MAX_MIN = 20        # an "order on an empty table" waits at most this many café minutes for a guest
+
+    def sweep_holds(self):
+        """Keeps the approval queue honest (called every second by the app). Returns what it did.
+          * "empty table" hold (the ONLY reason was: cameras saw nobody at the table) and now a guest IS seen
+            there -> the reason is gone, so the agent releases the order itself (no human needed).
+          * the table's visit is over (guests left / table cleaned / café closed) and the held order is no longer
+            on the table, or nobody sat down within EMPTY_HOLD_MAX_MIN -> the hold expires: nothing waits forever
+            for a table that is empty again."""
+        done = []
+        now_min = self.clock_min()
+        for aid, a in list(self.approvals.items()):
+            if a["status"] != "pending":
+                continue
+            order = self.orders.get(a["order_id"])
+            t = self.tables.get(a["table_id"])
+            if not order or not t:
+                continue
+            only_empty = all(x.get("type") == "empty_table" for x in a.get("triggers") or [])
+            if only_empty and t["guests"] > 0:
+                try:
+                    with self._lock:
+                        self._apply_order(order)
+                        order["status"], order["approval"], order["approved_at"] = "approved", "agent", _now()
+                        a.update(status="approved", decided_at=_now(), note="الوكيل: صار في زبون على الطاولة، فالطلب مش وهمي")
+                        t["active_order_id"] = order["order_id"]
+                        self._log("APPROVAL_DECIDED", approval_id=aid, order_id=order["order_id"], table_id=t["table_id"],
+                                  decision="approved", note="auto: guest now seen at the table")
+                    done.append(("released", a))
+                except ValueError:
+                    pass                      # stock ran out meanwhile: a human decides
+                continue
+            gone = t.get("active_order_id") is None and t["guests"] == 0
+            late = only_empty and now_min is not None and order.get("created_min") is not None \
+                and now_min - order["created_min"] >= self.EMPTY_HOLD_MAX_MIN and t["guests"] == 0
+            if gone or late:
+                with self._lock:
+                    order["status"], order["approval"] = "rejected", "expired"
+                    why = "انتهت: ما قعد حدا على الطاولة" if late or only_empty else "انتهت: الطاولة فضيت وزيارتها خلصت"
+                    a.update(status="expired", decided_at=_now(), note=why)
+                    if t.get("active_order_id") == order["order_id"]:
+                        t["active_order_id"] = None
+                    self._log("APPROVAL_DECIDED", approval_id=aid, order_id=order["order_id"], table_id=t["table_id"],
+                              decision="expired", note=why)
+                done.append(("expired", a))
+        return done
+
     def edit_approval(self, approval_id, items, discount_pct=None, note=""):
         """Manager edits a pending order (quantities, remove/add items, discount) before deciding.
         The order stays in the queue; its triggers are evaluated again on the new content."""

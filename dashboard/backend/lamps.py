@@ -47,8 +47,16 @@ def hexrgb(rgb):
     return "#%02x%02x%02x" % tuple(rgb)
 
 
+# On a screen the LED's dim white (90,80,60) looks brown; screens show the same colour the floor map uses.
+SCREEN_HEX = {"occupied": "#e6dcc3"}
+
+
+def screen_hex(key):
+    return SCREEN_HEX.get(key) or hexrgb(STATES[key][1])
+
+
 def legend():
-    return [{"state": k, "color_ar": c, "ar": f"{c}: {txt}", "hex": hexrgb(STATES[k][1]), "pattern": "solid"} for k, c, txt in GROUPS]
+    return [{"state": k, "color_ar": c, "ar": f"{c}: {txt}", "hex": screen_hex(k), "pattern": "solid"} for k, c, txt in GROUPS]
 
 
 class Arduino:
@@ -163,7 +171,7 @@ class Lamps:
                 key = ov[0]          # a lamp test always shows; an agent escalation never hides a worse state
             ar, rgb, pat, _ = STATES[key]
             why = {"reserved": f"حجز {held.get(tid)}", "paged": f"بيجر {paged.get(tid)}"}.get(key, "")
-            out[tid] = {"table": tid, "index": self.index(tid), "state": key, "ar": ar, "hex": hexrgb(rgb),
+            out[tid] = {"table": tid, "index": self.index(tid), "state": key, "ar": ar, "hex": screen_hex(key),
                         "rgb": list(rgb), "pattern": pat, "why": why, "test": bool(ov and ov[1] > now and len(ov) < 3),
                         "tstate": st, "guests": int(t.get("guests") or 0)}
         return out

@@ -200,9 +200,16 @@ def menu_schema():
 def tables():
     rows = _call(data.get_tables)
     # each table carries the state its lamp shows right now, so the floor map paints exactly what the lamp shows
-    cur = getattr(globals().get("lamps"), "current", None) or {}
-    return [{**t, "lamp": {"state": l["state"], "ar": l["ar"], "hex": l["hex"], "pattern": l["pattern"]}}
-            if (l := cur.get(t.get("table_id"))) else t for t in rows]
+    # (the lamp strip on the same page draws from this very answer too: one snapshot, so the two can never differ)
+    lp = globals().get("lamps")
+    if lp is not None:
+        try:
+            lp.tick()                 # bring every lamp up to this exact table picture first (sends only changes)
+        except Exception:
+            pass
+    cur = (getattr(lp, "current", None) or lp.compute()) if lp else {}
+    keys = ("state", "ar", "hex", "pattern", "why", "test")
+    return [{**t, "lamp": {k: l.get(k) for k in keys}} if (l := cur.get(t.get("table_id"))) else t for t in rows]
 
 
 @app.post("/api/tables/{table_id}/state")
@@ -1074,6 +1081,17 @@ async def _lamp_loop():
             if n % 5 == 0 and lamps.current:         # full picture every 5 s: Unity, dashboard and Arduino never drift
                 await judges_router.hub.to_unity({"type": "table_lamps", "lamps": [
                     {k: l[k] for k in ("table", "state", "rgb", "hex", "pattern")} for l in lamps.current.values()]})
+            if hasattr(data, "sweep_holds"):            # held orders: release when a guest sits, expire when the table empties
+                try:
+                    for what, a in data.sweep_holds():
+                        decisions.record("shift_agent", "release_hold" if what == "released" else "expire_hold",
+                                         f"{a['table_id']}: {a['note']}",
+                                         [{"tool": "approval_sweep", "ok": True, "note": a["approval_id"]}],
+                                         a["status"], "low", table_id=a["table_id"], order_id=a["order_id"])
+                        await judges_router.hub.to_dash({"type": "approval_update", "what": what,
+                                                         "approval_id": a["approval_id"], "table": a["table_id"]})
+                except Exception as e:
+                    print("hold sweep skipped:", e)
             try:
                 if lamps.arduino.enabled:
                     await loop.run_in_executor(None, lamps.tick)     # serial writes stay off the event loop

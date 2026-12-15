@@ -22,7 +22,7 @@ window.TableLamps = (() => {
 .lp-dot.pulse{animation:lpp 1.6s ease-in-out infinite}
 @keyframes lpb{to{opacity:.15}}@keyframes lpp{50%{opacity:.35;transform:scale(.85)}}
 .lp-leg{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12.5px;opacity:.9}
-.lp-leg span{display:inline-flex;gap:6px;align-items:center}.lp-leg i{width:12px;height:12px;border-radius:50%;display:inline-block}
+.lp-leg span{display:inline-flex;gap:6px;align-items:center;padding:3px 11px 3px 9px;border-radius:999px;border:1.5px solid var(--c);background:color-mix(in srgb,var(--c) 14%,transparent)}.lp-leg i{width:12px;height:12px;border-radius:50%;display:inline-block;flex:none;background:var(--c)}
 .lp-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:13px}
 .lp-bar select,.lp-bar button{font:inherit;padding:5px 10px;border-radius:999px;border:1px solid rgba(127,127,127,.4);background:rgba(127,127,127,.12);color:inherit}`;
     document.head.appendChild(s);
@@ -35,12 +35,24 @@ window.TableLamps = (() => {
         <select class="lp-tb"><option value="">كل الطاولات</option></select><select class="lp-st"></select>
         <button class="lp-go">💡 جرّب اللمبة</button><button class="lp-re">🔁 أعد الإرسال</button></div></div>`;
     const $ = (q) => el.querySelector(q);
-    let filled = false;
+    let filled = false, shared = 0;
+    const row = (lamps) => {
+      $(".lp-row").innerHTML = lamps.map((l) => `<div class="lp-t"><span class="lp-dot ${esc(l.pattern)} ${l.state === "off" ? "off" : ""}" style="--c:${esc(l.hex)}"></span>
+        <div><b>${esc(l.table)}</b> ${l.test ? "🧪" : ""}<small>${esc(l.ar)}${l.why ? " · " + esc(l.why) : ""}</small></div></div>`).join("");
+    };
+    // On the dashboard the floor map and this strip draw from ONE answer (/api/tables, each table with its lamp),
+    // at the same moment, so they always agree. /api/lamps then only adds the legend and the Unity/Arduino link.
+    document.addEventListener("tables:update", (e) => {
+      const ts = (e.detail?.tables || []).filter((t) => t.lamp);
+      if (!ts.length) return;
+      shared = Date.now();
+      row(ts.map((t) => ({ table: t.table_id, ...t.lamp })).sort((a, b) =>
+        Number(String(a.table).replace(/\D/g, "")) - Number(String(b.table).replace(/\D/g, ""))));
+    });
     async function load() {
       let v; try { v = await api("/api/lamps"); } catch { return; }
-      $(".lp-row").innerHTML = v.lamps.map((l) => `<div class="lp-t"><span class="lp-dot ${esc(l.pattern)} ${l.state === "off" ? "off" : ""}" style="--c:${esc(l.hex)}"></span>
-        <div><b>${esc(l.table)}</b> ${l.test ? "🧪" : ""}<small>${esc(l.ar)}${l.why ? " · " + esc(l.why) : ""}</small></div></div>`).join("");
-      $(".lp-leg").innerHTML = v.legend.map((g) => `<span><i style="background:${esc(g.hex)}"></i>${esc(g.ar)}${g.pattern !== "solid" ? " (بتومض)" : ""}</span>`).join("");
+      if (Date.now() - shared > 12000) row(v.lamps);     // a page without the floor map: the lamps' own answer
+      $(".lp-leg").innerHTML = v.legend.map((g) => `<span style="--c:${esc(g.hex)}"><i></i>${esc(g.ar)}${g.pattern !== "solid" ? " (بتومض)" : ""}</span>`).join("");
       const k = v.link || {};
       $(".lp-link").innerHTML = `${k.unity ? "🎮 يونيتي متصل" : "⚠️ يونيتي مش متصل: الداشبورد بيشغّل محاكاته لحاله لحد ما يتصل"} · `
         + (k.vision_live ? `📷 الكاميرات (YOLO) بتقرر حالة ${(k.camera_tables || []).length} طاولة، والباقي من مشهد يونيتي` : "📷 الكاميرات مش شغالة هلأ (لازم بث يونيتي + YOLO)")
@@ -54,8 +66,9 @@ window.TableLamps = (() => {
         $(".lp-st").innerHTML = v.legend.map((g) => `<option value="${esc(g.state)}">${esc(g.ar)}</option>`).join("");
       }
     }
-    $(".lp-go").onclick = async () => { try { await api("/api/lamps/test", { table: $(".lp-tb").value || null, state: $(".lp-st").value, seconds: 8 }); load(); } catch (e) { alert(e.message); } };
-    $(".lp-re").onclick = async () => { await api("/api/lamps/resend", {}); load(); };
+    const both = () => { shared = 0; load(); window.loadAll?.(); };
+    $(".lp-go").onclick = async () => { try { await api("/api/lamps/test", { table: $(".lp-tb").value || null, state: $(".lp-st").value, seconds: 8 }); both(); } catch (e) { alert(e.message); } };
+    $(".lp-re").onclick = async () => { await api("/api/lamps/resend", {}); both(); };
     load(); setInterval(load, 1500);
   }
   return { mount };

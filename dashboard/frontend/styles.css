@@ -1,5 +1,5 @@
 /* Manager dashboard. Tokens and the floor map live in theme.css. */
-@import url("/static/theme.css?v=3");
+@import url("/static/theme.css?v=4");
 
 :root { --brand: var(--blue); --brand-dk: var(--blue-dk); --brand-soft: var(--blue-soft); --panel: var(--card); --bg: var(--card-3);
         --info: var(--blue); --band: var(--navy); font-family: var(--f-body); color: var(--ink); }
@@ -236,3 +236,5 @@ table.menu tr:hover td { background: var(--card); }
 .topbar .sim-pill[data-mode="demo"] { background: #3a2c0b; border-color: var(--gold); color: #ffd98a; }
 .topbar .sim-pill[data-mode="off"] { color: var(--on-navy-muted); }
 .topbar .day-pill { background: var(--navy-3); border-color: var(--blue); color: #cfe2ff; }
+.linkish { all: unset; cursor: pointer; text-decoration: underline; font-weight: 600; }
+.linkish:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }

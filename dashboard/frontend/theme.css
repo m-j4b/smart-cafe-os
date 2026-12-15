@@ -61,17 +61,19 @@ body {
 .fm-badge { position: absolute; top: -2%; right: -2%; z-index: 2; font-size: clamp(14px, 2.6cqw, 22px); line-height: 1; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .5)); }
 /* floor-map colours = the table lamp colours (backend/lamps.py): green free · soft white occupied · blue needs staff
    · yellow needs cleaning · purple reserved · red problem · grey off */
-.st-off { --c: #5b6070; } .st-free { --c: #00c83c; } .st-busy { --c: #e6dcc3; } .st-reserved { --c: #a64dff; } .st-clean { --c: #ffbe00; }
-.st-help { --c: #1f7bff; } .st-problem { --c: #ff2b2b; }
-.st-bill { --c: #1f7bff; } .st-lost { --c: #ff2b2b; }   /* old keys, kept for any page still using them */
+.st-off { --c: #5b6070; } .st-free { --c: #00c83c; } .st-busy { --c: #e6dcc3; } .st-reserved { --c: #9600ff; } .st-clean { --c: #ffbe00; }
+.st-help { --c: #006eff; } .st-problem { --c: #ff0000; }
+.st-bill { --c: #006eff; } .st-lost { --c: #ff0000; }   /* old keys, kept for any page still using them */
 .fm-table.st-help .fm-top, .fm-table.st-problem .fm-top { animation: fm-pulse 1.3s ease-out infinite; }
 .fm-table.flash .fm-top { animation: fm-flash .5s ease-in-out 7; }
 @keyframes fm-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--c) 75%, transparent); } 100% { box-shadow: 0 0 0 18px transparent; } }
 @keyframes fm-flash { 50% { transform: scale(1.14); filter: brightness(1.5); } }
 
 .fm-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 12px; font-size: 13px; color: var(--muted); }
-.fm-legend span { display: inline-flex; align-items: center; gap: 6px; }
-.fm-legend i { width: 11px; height: 11px; border-radius: 50%; background: var(--c); }
+/* each colour is its own chip (dot + name inside one pill), so a dot can never be read as the next label's */
+.fm-legend span { display: inline-flex; align-items: center; gap: 6px; padding: 3px 11px 3px 9px; border-radius: 999px;
+  border: 1.5px solid var(--c); background: color-mix(in srgb, var(--c) 14%, transparent); color: var(--ink); }
+.fm-legend i { width: 11px; height: 11px; border-radius: 50%; background: var(--c); flex: none; }
 
 .fm-banner { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 11px 16px; border-radius: var(--radius-sm);
   background: var(--card); color: var(--ink); border-inline-start: 7px solid var(--c); margin-bottom: 12px; direction: rtl; }

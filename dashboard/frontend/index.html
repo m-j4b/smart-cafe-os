@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Smart Café OS · لوحة إدارة الكافيه</title>
-  <link rel="stylesheet" href="/static/styles.css?v=11">
+  <link rel="stylesheet" href="/static/styles.css?v=13">
 </head>
 <body>
   <header class="topbar">
@@ -132,8 +132,8 @@
       <div class="panel-head">
         <h2 id="queue-title">✋ طلبات بانتظار الموافقة</h2>
         <div class="tabs" role="tablist">
-          <button role="tab" class="tab active" data-tab="pending" aria-selected="true">Pending</button>
-          <button role="tab" class="tab" data-tab="history" aria-selected="false">History</button>
+          <button role="tab" class="tab active" data-tab="pending" aria-selected="true">بانتظار</button>
+          <button role="tab" class="tab" data-tab="history" aria-selected="false">السجل</button>
         </div>
       </div>
       <div class="queue" id="queue"></div>
@@ -289,11 +289,11 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="/static/api.js?v=8"></script>
+  <script src="/static/api.js?v=10"></script>
   <script src="/static/live.js?v=6"></script>
-  <script src="/static/floormap.js?v=3"></script>
+  <script src="/static/floormap.js?v=4"></script>
   <script src="/static/camview.js?v=9"></script>
-  <script src="/static/app.js?v=15"></script>
+  <script src="/static/app.js?v=17"></script>
   <script>CamView.mount(document.getElementById("camview"));</script>
   <script src="/static/agentconsole.js?v=4"></script>
   <script>AgentConsole.mount(document.getElementById("agentconsole"));</script>
@@ -301,7 +301,7 @@
   <script>Voice.mount(document.getElementById("voice"));</script>
   <script src="/static/ops.js?v=8"></script>
   <script src="/static/journey.js?v=6"></script>
-  <script src="/static/lamps.js?v=3"></script>
+  <script src="/static/lamps.js?v=4"></script>
   <script>TableLamps.mount(document.getElementById("lamps"));</script>
   <script>Journey.mount(document.getElementById("journey"));</script>
   <script>LiveOps.mountKpis(document.getElementById("livekpis")); LiveOps.mountJudge(document.getElementById("judgectl")); LiveOps.mountHost(document.getElementById("hostpanel"));</script>

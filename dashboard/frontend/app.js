@@ -258,6 +258,8 @@ function renderFloor() {
     ? `<div class="fm-banner st-off" role="status"><span aria-hidden="true">🌙</span><b>الكافيه مسكّر هلأ: كل الطاولات فاضية واللمبات طافية</b></div>`
     : FloorMap.banner(tables, alerts);
   $("floor-legend").innerHTML = FloorMap.legend();
+  // the lamp strip draws from this same answer, at the same moment: map and lamps can never show different states
+  document.dispatchEvent(new CustomEvent("tables:update", { detail: { tables, closed: state.closed } }));
   renderTicket(sel, alerts);
 }
 
@@ -310,7 +312,7 @@ function renderTables() {
     const notices = [];
     if (conflicts.size) notices.push(`Allergen conflict: ${[...conflicts].map(esc).join(", ")}`);
     if (t.left_behind) notices.push(`Left behind: ${esc(t.left_behind.object)}`);
-    if (t.pending_approvals?.length) notices.push(`Awaiting approval (${t.pending_approvals.length})`);
+    if (t.pending_approvals?.length) notices.push(`<button type="button" class="linkish" data-goto-pending="1">✋ بانتظار موافقتك (${t.pending_approvals.length}): افتحها بقائمة "بانتظار"</button>`);
     const options = TABLE_STATES.map((s) => `<option ${s === t.state ? "selected" : ""}>${esc(s)}</option>`).join("");
     return `
       <article class="tcard ${ALERT_STATES.has(t.state) ? "alert" : ""} ${state.flash.has(t.table_id) ? "flash" : ""}"
@@ -382,7 +384,7 @@ function renderQueue() {
                     aria-label="Reject ${esc(a.order_id)}">Reject</button>
           </div>` : `<div class="tline">Decided ${esc(a.decided_at || "")}</div>`}
       </article>`;
-  }).join("") || `<div class="empty">${state.tab === "pending" ? "Nothing waiting for approval ✓" : "No decisions yet."}</div>`;
+  }).join("") || `<div class="empty">${state.tab === "pending" ? "ما في شي بانتظار موافقتك ✓" : "لسا ما في قرارات بالسجل"}</div>`;
 }
 
 // Manager edits a pending order: change quantities (0 removes), add an in-stock item, then Save.
@@ -559,7 +561,10 @@ document.addEventListener("click", (e) => {
   else if (b.dataset.approve) decide(b.dataset.approve, "approve");
   else if (b.dataset.reject) decide(b.dataset.reject, "reject");
   else if (b.dataset.clean) changeTableState(b.dataset.clean, "Clean");
-  else if (b.dataset.tab) {
+  else if (b.dataset.gotoPending) {
+    document.querySelector('.tab[data-tab="pending"]')?.click();
+    $("queue")?.scrollIntoView({ behavior: "smooth", block: "center" });
+  } else if (b.dataset.tab) {
     state.tab = b.dataset.tab;
     document.querySelectorAll(".tab").forEach((t) => {
       t.classList.toggle("active", t === b); t.setAttribute("aria-selected", t === b);
@@ -703,6 +708,7 @@ Live.on((m) => {
   else if (m.type === "call_staff") { toast(`🙋 ${m.table_id} is calling the waiter`); flashTable(m.table_id); }
   else if (m.type === "bill_requested") { toast(`🧾 ${m.table_id} asked for the bill`); flashTable(m.table_id); }
   else if (m.type === "day_status") setDayPill(m);
+  else if (m.type === "approval_update") { toast(m.what === "released" ? `✅ ${m.table}: قعد زبون، الوكيل مشّى الطلب` : `⌛ ${m.table}: الطلب المعلّق انتهى (الطاولة فاضية)`); liveRefresh(); }
   else if (m.type === "supplier_delay") toast(`🚚 ${m.po_id}: supplier is late (${m.late_by || ""}) · new ETA ${m.eta}`, true);
   else if (m.type === "purchase_order" && m.action === "drafted") toast(`📦 ${m.po_id} drafted by the ${m.by}: waiting for your approval`);
   else if (m.type === "purchase_order" && m.action === "delivered") toast(`🚚 ${m.po_id} delivered · stock updated`);
