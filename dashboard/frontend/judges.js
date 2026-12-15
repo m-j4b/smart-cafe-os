@@ -94,7 +94,7 @@ Live.on((m) => {
   } else if (m.type === "unity_ack") {
     addFeed(`<header><b>✔ Unity استلم الأمر وبدأ المشهد</b><time>${esc(hhmmss(m.ts))}</time></header>`, "cmd");
   } else if (m.type === "agent_thinking") {
-    thinking.set(m.command_id, addFeed(`<header><b class="dots">🤖 وكيل Claude يقرأ طلب الزبون</b>
+    thinking.set(m.command_id, addFeed(`<header><b class="dots">🤖 الوكيل يقرأ طلب الزبون</b>
       <time>${esc(hhmmss(m.ts))}</time></header><ul><li dir="auto">«${esc(m.text)}»</li></ul>`, "think"));
   } else if (m.type === "reaction") {
     thinking.get(m.command_id)?.remove(); thinking.delete(m.command_id);
@@ -229,8 +229,8 @@ Api.judgesState().then((s) => {
   S.scenarios = s.scenarios; S.personas = s.personas;
   setStatus(s);
   const a = $("agent-status");
-  a.dataset.mode = s.agent_ready ? "ready" : "off";
-  a.lastElementChild.textContent = s.agent_ready ? "وكيل Claude جاهز" : "وكيل Claude بدون مفاتيح (طلبات جاهزة)";
+  a.dataset.mode = "ready";
+  a.lastElementChild.textContent = "وكيل التشغيل جاهز";
   renderPersonas(); renderScenarios(); setDay(s.day);
   (s.reactions || []).slice().reverse().forEach((r) => addFeed(reactionHtml(r), r.kind));
 }).catch((e) => toast("تعذّر الاتصال بالخادم: " + e.message, true));

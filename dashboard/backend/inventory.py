@@ -131,7 +131,7 @@ class Procurement:
                 qty = round(float(it.get("qty", 0)), 2)
                 if qty <= 0:
                     continue
-                if qty > 2000:
+                if qty > 20000:                 # a week of water for a busy café is ~2400 bottles
                     raise ValueError(f"Invalid qty {qty} for {i['code']}")
                 out.append({"item_code": i["code"], "name_en": i["name_en"], "name_ar": i["name_ar"], "qty": qty,
                             "unit": i["unit"], "qty_label": fmt_qty(qty, i["unit"]), "unit_cost_jod": i["unit_cost"],

@@ -1477,7 +1477,10 @@ class DayEngine:
                     except Exception:
                         pass
             for prop in self.pantry.plan(self.procurement):
-                await self.stock_proposal(prop, by="agent")
+                try:                          # one bad draft must never stop the whole day
+                    await self.stock_proposal(prop, by="agent")
+                except Exception as e:
+                    print("stock proposal skipped:", e)
             return
         if self.running:                      # drafts the agent made earlier (e.g. when an item just went low)
             for old in self.procurement.list("draft"):

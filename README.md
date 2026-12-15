@@ -125,6 +125,10 @@ All data is **synthetic and made by the team**, no personal data: see [`docs/DAT
 
 ## 6. Live demo / الاستضافة
 
+**Live:** https://smart-cafe-os-dt7f.onrender.com/ · judges panel: `/#judge` · staff watch: `/watch?staff=H1` · guest menu: `/order` · ready board: `/board` · daily report: `/report` · 3D simulation: `/sim/`
+
+The free server sleeps after 15 minutes idle: the first visit takes about a minute to wake it.
+
 `render.yaml` deploys the dashboard to Render.com (free). The hosted copy runs in Demo Mode with the autopilot day on. See `docs/HOSTING.md`.
 
 ## 7. Security notes

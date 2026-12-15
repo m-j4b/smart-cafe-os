@@ -571,6 +571,12 @@ def make_vision_router(unity_fallback=None, data=None, on_table=None, protected=
                 pass
         hub.unity = ws
         hub.last_rx = time.time()
+        stream_fps = int(os.getenv("CAFE_VISION_FPS", "0") or 0)
+        if stream_fps > 0:                 # small server: ask Unity for fewer live frames a second
+            try:
+                await ws.send_text(json.dumps({"type": "set_fps", "fps": stream_fps}))
+            except Exception:
+                pass
         await hub.broadcast_text(json.dumps(hub.status(), ensure_ascii=False))
         try:
             while True:

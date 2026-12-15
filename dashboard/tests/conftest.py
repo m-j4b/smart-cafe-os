@@ -12,3 +12,7 @@ os.environ.setdefault("CAFE_REPORTS_XLSX", os.path.join(_tmp, "reports.xlsx"))
 os.environ.setdefault("CAFE_LEDGER_SEED", "0")
 os.environ.setdefault("CAFE_CLOSED_START", "0")
 os.environ.setdefault("CAFE_ALWAYS_ON", "0")
+
+# test_guest.py is a stand-alone script on its own copy of the app (run: python tests/test_guest.py).
+# Under pytest it would share the app already imported by the other tests and fail for that reason only.
+collect_ignore = ["test_guest.py"]
