@@ -208,14 +208,31 @@ async function alertDone(id) {
 // ---------------- live table timers ----------------
 const TIMER_WARN_MIN = { "Spill Alert": 2, "Left Behind": 5, "Needs Cleaning": 5, "Occupied": 60 };
 const ORDER_WARN_MIN = 10;
+const STATE_UI = { Occupied: "مشغولة", "Needs Cleaning": "بانتظار التنظيف", "Spill Alert": "انسكاب", "Left Behind": "غرض منسي", Clean: "فاضية" };
 function fmtElapsed(sec) {
   sec = Math.max(0, Math.floor(sec));
   const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
   return h ? `${h}h ${String(m).padStart(2, "0")}m` : `${m}:${String(s).padStart(2, "0")}`;
 }
+// every duration is in CAFÉ minutes, on the one sim clock the server and Unity share (not the wall clock)
+function fmtSim(min) {
+  min = Math.max(0, Math.round(min));
+  const h = Math.floor(min / 60), m = min % 60;
+  return h ? `${h} س ${m} د` : `${m} د`;
+}
 function tickTimers() {
-  const now = Date.now();
+  const now = Date.now(), sim = state.simMin;
   document.querySelectorAll("[data-since]").forEach((el) => {
+    const sm = el.dataset.sinceMin;
+    if (sm !== undefined && sm !== "") {
+      if (sim == null) { el.hidden = true; return; }        // café closed: no table timers
+      el.hidden = false;
+      const min = sim - Number(sm);
+      el.querySelector("b").textContent = fmtSim(min);
+      el.classList.toggle("late", !!el.dataset.warn && min >= Number(el.dataset.warn));
+      return;
+    }
+    if (el.dataset.sim === "1") { el.hidden = true; return; }   // a timer from before the day started
     const t = Date.parse(el.dataset.since);
     if (Number.isNaN(t)) return;
     const sec = (now - t) / 1000;
@@ -253,7 +270,7 @@ function renderTicket(t, alerts) {
     <div class="tk-head"><span class="tk-name">★ TABLE ${esc(t.table_id)}</span><span class="tk-badge">● ${badge}</span></div>
     <div class="tk-total">${jod(o?.total_jod)}<small>JOD</small></div>
     <div><bdi lang="ar"><b>${s.icon} ${esc(s.ar)}</b></bdi> <span class="muted">· ${t.guests || 0} of ${esc(t.seats)} seats</span></div>
-    ${t.state_since ? `<div><span class="ttimer" data-since="${esc(t.state_since)}" data-warn="${TIMER_WARN_MIN[t.state] || ""}">⏱ ${esc(t.state)} for <b>–</b></span></div>` : ""}
+    ${t.state_since && t.state !== "Clean" ? `<div><span class="ttimer" data-sim="1" data-since-min="${t.state_since_min ?? ""}" data-since="${esc(t.state_since)}" data-warn="${TIMER_WARN_MIN[t.state] || ""}">⏱ ${esc(STATE_UI[t.state] || t.state)} من <b>–</b></span></div>` : ""}
     ${(t.declared_allergies || []).length ? `<div class="notice">Allergies: ${t.declared_allergies.map(esc).join(", ")}</div>` : ""}
     ${t.left_behind ? `<div class="notice">👜 Left behind: ${esc(t.left_behind.object)}</div>` : ""}
     ${o ? `<ul class="tk-lines">${o.items.map((i) => `<li><span>${esc(i.name_en)}</span><b>× ${esc(i.qty)}</b></li>`).join("")}</ul>
@@ -303,10 +320,10 @@ function renderTables() {
         </div>
         <div class="tline">${t.occupied ? "🟢 Occupied" : "⚪ Empty"} · <b>${t.guests ?? "?"}</b> guests · <b>${esc(t.seats)}</b> seats · LED <b>${esc(led.color || "off")}</b></div>
         <div class="ttimers">
-          ${t.state_since ? `<span class="ttimer" data-since="${esc(t.state_since)}" data-warn="${TIMER_WARN_MIN[t.state] || ""}"
-               title="Time in state ${esc(t.state)}">⏱ ${esc(t.state)} for <b>–</b></span>` : ""}
-          ${o && o.status !== "rejected" && !["ready", "picked_up"].includes(o.prep_status) ? `<span class="ttimer" data-since="${esc(o.created_at)}"
-               data-warn="${ORDER_WARN_MIN}" title="Since the order was placed">⏳ waiting <b>–</b></span>` : ""}
+          ${t.state_since && t.state !== "Clean" ? `<span class="ttimer" data-sim="1" data-since-min="${t.state_since_min ?? ""}" data-since="${esc(t.state_since)}" data-warn="${TIMER_WARN_MIN[t.state] || ""}"
+               title="Time in state ${esc(t.state)}">⏱ ${esc(STATE_UI[t.state] || t.state)} من <b>–</b></span>` : ""}
+          ${o && o.status !== "rejected" && !["ready", "picked_up"].includes(o.prep_status) ? `<span class="ttimer" data-sim="1" data-since-min="${o.created_min ?? ""}" data-since="${esc(o.created_at)}"
+               data-warn="${ORDER_WARN_MIN}" title="Since the order was placed">⏳ بانتظار الطلب <b>–</b></span>` : ""}
         </div>
         ${access ? `<div>${access}</div>` : ""}
         ${(t.declared_allergies || []).length ? `<div class="tline">Declared allergies: <b>${t.declared_allergies.map(esc).join(", ")}</b></div>` : ""}
@@ -638,6 +655,8 @@ function setSimPill(s) {
 function setDayPill(d) {
   const p = $("day-pill");
   const on = d && ["running", "paused"].includes(d.status);
+  if (d && d.clock && on) { const [hh, mm] = String(d.clock).split(":").map(Number); state.simMin = hh * 60 + mm; }
+  else if (d) state.simMin = null;
   const was = state.closed;
   state.closed = !!d && !on;                 // the floor map goes dark with the lamps when the café is closed
   if (was !== state.closed && state.tables) { try { renderFloor(); } catch { /* panel not on page */ } }

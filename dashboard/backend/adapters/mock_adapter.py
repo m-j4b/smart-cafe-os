@@ -43,6 +43,7 @@ class MockAdapter(DataAdapter):
         self.approvals = {}
         self.audit = []
         self.listener = None          # set by the app: gets every audit entry (live event bus)
+        self.clock_min = lambda: None  # set by the app: the café's sim minute (shared with Unity), None when closed
         self.lamp_for = None          # set by the app: table -> lamp (lamps.py), else the plain state colour
         self.on_consume = None        # set by the app: pantry.consume(items) when an order is approved
         self.clock_label = None       # set by the app: the café clock "HH:MM" (sim clock while a day runs)
@@ -108,6 +109,7 @@ class MockAdapter(DataAdapter):
         old = t["state"]
         if old != new:
             t["state"], t["state_since"] = new, _now()
+            t["state_since_min"] = self.clock_min()
         if old != new or log_same:
             self._log("TABLE_STATE", table_id=t["table_id"], old=old, new=new, **extra)
         return old != new
@@ -233,7 +235,7 @@ class MockAdapter(DataAdapter):
             return None
         lines, subtotal, total = rules.order_totals(o, self._menu_by_code)
         return {"order_id": o["order_id"], "table_id": o["table_id"], "status": o["status"],
-                "approval": o.get("approval"), "created_at": o["created_at"], "clock": o.get("clock"),
+                "approval": o.get("approval"), "created_at": o["created_at"], "clock": o.get("clock"), "created_min": o.get("created_min"),
                 "discount_pct": o.get("discount_pct", 0), "items": lines,
                 "subtotal_jod": subtotal, "total_jod": total,
                 "source": o.get("source", "cashier"), "note": o.get("note", ""),
@@ -277,7 +279,7 @@ class MockAdapter(DataAdapter):
                        if a["table_id"] == t["table_id"] and a["status"] == "pending"]
             out.append({
                 "table_id": t["table_id"], "seats": t["seats"], "state": t["state"],
-                "state_since": t.get("state_since"),
+                "state_since": t.get("state_since"), "state_since_min": t.get("state_since_min"),
                 "occupied": t["guests"] > 0, "guests": t["guests"],
                 "led": (self.lamp_for(t["table_id"]) if self.lamp_for else None)
                        or self.led_map.get(t["state"], {"color": "off", "hex": "#9ca3af", "blink": False}),
@@ -335,6 +337,7 @@ class MockAdapter(DataAdapter):
                      "source": source, "note": note, "agent_summary": agent_summary, "holds": list(holds or []),
                      "pickup_no": self._pickup, "prep_status": "new", "prep_updated_at": now,
                      "prep_history": {"new": now}, "token": secrets.token_urlsafe(12)}
+            order["created_min"] = self.clock_min()
             self.orders[order["order_id"]] = order
             if source != "table_open":           # the water bottle is on the bill, not the table's order
                 t["active_order_id"] = order["order_id"]

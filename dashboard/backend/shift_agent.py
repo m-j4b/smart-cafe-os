@@ -29,6 +29,7 @@ REPORTS_DIR = DATA_DIR / "reports"
 MODEL = "smart-cafe-brain v1 (rules + planner, no external AI)"
 MIN_GAP_S = float(os.getenv("CAFE_SHIFT_MIN_GAP_S", "1.5"))     # real seconds between two cycles (batching events)
 CYCLE_S = float(os.getenv("CAFE_SHIFT_CYCLE_S", "3"))            # a cycle at least this often while the day runs
+URGENT_NOW = {"guest_left", "table_dirty", "spill_detected", "call_staff", "bill_requested", "item_left_behind"}
 REVIEW_EVERY_MIN = 60                                             # sim minutes between routine reviews
 
 DEFAULT_CONFIG = {
@@ -182,6 +183,12 @@ class ShiftAgent:
                 self.loop.call_soon_threadsafe(self._wake.set)
         except RuntimeError:
             pass
+
+    def urgent(self, event, table=None):
+        """Something the floor can't wait for (guests left a table, a spill): plan + dispatch right away."""
+        self.inbox.append({"ts": _now(), "clock": self._clock(), "event": event, "table": table})
+        if self._wake and self.active:
+            self._kick()
 
     def wake(self, reason):
         self.inbox.append({"ts": _now(), "clock": self._clock(), "event": "wake", "note": reason})
@@ -342,6 +349,8 @@ class ShiftAgent:
             if not self.active or self.busy or not self.goal or not (self.inbox or running):
                 continue
             gap = MIN_GAP_S / (fast if running else 1.0) - (time.time() - self._last_run)
+            if any(e.get("event") in URGENT_NOW for e in list(self.inbox)):
+                gap = min(gap, 0.2)                   # guests just left / a spill / a call: act now, don't batch
             if gap > 0:
                 await asyncio.sleep(gap)              # batch the events of the next seconds into one run
             await self._run_once("events" if self.inbox else "cycle")

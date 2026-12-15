@@ -621,6 +621,8 @@ pantry.decisions = decisions
 if pantry.fresh:
     pantry.reset()                  # first start: opening stock dated on the café's calendar
 _day.pantry = pantry
+if hasattr(data, "clock_min"):
+    data.clock_min = lambda: round(_day.clock, 1) if _day.running else None
 if hasattr(data, "clock_label"):
     data.clock_label = lambda: _day.status()["clock"] if _day.running else __import__("datetime").datetime.now().strftime("%H:%M")
 shift = ShiftAgent(data, desk, procurement, decisions,
@@ -999,7 +1001,7 @@ def world_state():
                                    "items": [i.get("item_code") for i in o.get("items", [])]} for o in open_o],
                        "lamp": lamp.get("state"), "lamp_hex": lamp.get("hex"),
                        "source": "camera" if covers(tid) else ("unity" if judges_router.hub.unity else "server")})
-    return {"type": "world_state", "day": {k: st.get(k) for k in ("status", "clock", "date", "weekday_ar", "speed", "mode")},
+    return {"type": "world_state", "day": {k: st.get(k) for k in ("status", "clock", "date", "weekday_ar", "speed", "mode", "sim_min_per_s")},
             "open": d.running, "tables": tables, "ts": datetime.now().isoformat(timespec="seconds")}
 
 

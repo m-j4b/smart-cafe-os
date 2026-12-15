@@ -29,6 +29,13 @@ WIND_DOWN_MIN = 22 * 60 + 20         # tables still seated finish one by one bef
 JOURNEY_RATE = 0.15                  # "try it yourself": the clock slows to near real time while a guest is on screen
 WATER_CODE = "water_still_std_cold"  # the bottle every table gets when it sits down (table-opening charge)
 BASE_SIM_MIN_PER_S = 2.0            # at 1x a full day lasts 8 real minutes
+# With the 3D café on, people really walk and sit in real seconds: a waiter's 10 s walk must not cost
+# 20 café minutes. So the Unity clock runs slower (1x = 0.5 café-min a second, a full day ~32 real minutes).
+UNITY_SIM_MIN_PER_S = float(__import__("os").getenv("CAFE_UNITY_SIM_MIN_PER_S", "0.5"))
+
+
+def base_rate(mode):
+    return UNITY_SIM_MIN_PER_S if mode == "unity" else BASE_SIM_MIN_PER_S
 TICK_S = 0.5
 SPEEDS = [1, 2, 5, 10, 20]
 RISKY_ACTIONS = {"clean_spill", "notify_manager", "assist_door", "purchase_order"}
@@ -112,10 +119,14 @@ class DayEngine:
         self._last_push = 0.0
         self._task = None
 
+    def sim_min_per_s(self):
+        """Café minutes per real second right now (mode x speed x trial slow-down): Unity uses it as is."""
+        return round(base_rate(self.mode) * self.speed * (JOURNEY_RATE if self.journey_live else 1), 3)
+
     def status(self):
         span = CLOSE_MIN - OPEN_MIN
         return {"type": "day_status", "status": self.status_, "clock": hhmm(self.clock), "mode": self.mode,
-                "speed": self.speed, "speeds": SPEEDS, "journey_live": bool(self.journey_live), "progress": round(100 * (self.clock - OPEN_MIN) / span, 1),
+                "speed": self.speed, "speeds": SPEEDS, "sim_minutes_per_second": self.sim_min_per_s(), "sim_min_per_s": self.sim_min_per_s(), "journey_live": bool(self.journey_live), "progress": round(100 * (self.clock - OPEN_MIN) / span, 1),
                 "command_id": self.cmd_id, "parties": len(self.parties), "stats": dict(self.stats),
                 "open": hhmm(OPEN_MIN), "close": hhmm(CLOSE_MIN), "ts": datetime.now().isoformat(timespec="seconds"),
                 **self.day_info(with_curve=False)}
@@ -239,7 +250,7 @@ class DayEngine:
                 if self.status_ != "running":
                     continue
                 rate = self.speed * (JOURNEY_RATE if self.journey_live else 1)
-                step = 15 if self.turbo else TICK_S * BASE_SIM_MIN_PER_S * rate   # turbo: "skip days" runs the whole day
+                step = 15 if self.turbo else TICK_S * base_rate(self.mode) * rate   # turbo: "skip days" runs the whole day
                 target = min(self.clock + step, CLOSE_MIN)
                 minute = int(self.clock)
                 while minute < int(target):
@@ -376,9 +387,10 @@ class DayEngine:
         if m % 5 == 0:                       # the number above each 3D staff member (Unity) + the dashboard
             await self.to_unity({"type": "staff_stats", "command_id": self.cmd_id, "clock": hhmm(m),
                                  "staff": [{"id": b["id"], "label": b["head_ar"], "head": b["head"]} for b in self.host.board()]})
-        if m % 60 == 0:
+        if m % 10 == 0:                           # Unity keeps its clock on ours (no drift)
             await self.to_unity({"type": "day_clock", "command_id": self.cmd_id, "clock": hhmm(m), "speed": self.speed,
-                                 "rate": round(self.speed * (JOURNEY_RATE if self.journey_live else 1), 3)})
+                                 "rate": round(self.speed * (JOURNEY_RATE if self.journey_live else 1), 3),
+                                 "sim_min_per_s": self.sim_min_per_s()})
 
     # ---------------- helpers ----------------
     def ev(self, event, table=None, **payload):

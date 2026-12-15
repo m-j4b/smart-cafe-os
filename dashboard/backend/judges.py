@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 
 from .adapters import NotSupported
 from .agent import AgentError
-from .day_sim import BASE_SIM_MIN_PER_S, SPEEDS, DayEngine, hhmm
+from .day_sim import BASE_SIM_MIN_PER_S, SPEEDS, DayEngine, base_rate, hhmm
 
 SCENARIOS_PATH = Path(__file__).resolve().parents[1] / "data" / "judges_scenarios.json"
 STATE_AR = {"Clean": "نظيفة", "Occupied": "مشغولة", "Needs Cleaning": "تحتاج تنظيف",
@@ -529,7 +529,7 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
             open_at = hhmm(clock) if clock is not None else "07:00"
             cmd = {"type": "command", "id": hub.next_id(), "scenario": "start_normal_day", "table": None,
                    "speed": speed, "day": {"open": open_at, "close": "23:00",
-                                           "sim_minutes_per_second": BASE_SIM_MIN_PER_S * speed},
+                                           "sim_minutes_per_second": base_rate(mode) * speed, "sim_min_per_s": base_rate(mode) * speed},
                    "ts": _now(), "use_agent": use_agent, "origin": origin}
             hub.commands[cmd["id"]] = cmd
             safe_log("JUDGE_DAY", action="start", mode=mode, speed=speed, command_id=cmd["id"], origin=origin)
@@ -556,6 +556,7 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
                                 "scenario": {"pause": "pause_day", "resume": "resume_day", "stop": "stop_day",
                                              "speed": "set_day_speed"}[action],
                                 "day_command_id": day.cmd_id, "speed": day.speed, "clock": day.status()["clock"],
+                                "sim_min_per_s": day.sim_min_per_s(),
                                 "table": None, "ts": _now()})
         return {"ok": True, "day": day.status()}
 
@@ -674,6 +675,8 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
             if desk:
                 desk.close_table(table)
             lines = ["📷 الكاميرا: الزبائن غادروا والطاولة فاضية", f"🟠 الطاولة ← {STATE_AR['Needs Cleaning']}"]
+            if getattr(day, "shift", None):
+                day.shift.urgent("table_dirty", table)
             if unpaid > 0 and day.running:
                 sid = day.pick_hall(table)
                 await day.agent(f"{table}: طلعوا والفاتورة مفتوحة", [
@@ -859,6 +862,10 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
                 continue
         if changed:
             safe_log("UNITY_STATE_SYNC", tables=changed, reason=msg.get("reason"))
+            now_dirty = [t["table_id"] for t in data.get_tables() if t["table_id"] in changed and t["state"] == "Needs Cleaning"]
+            if now_dirty and getattr(day, "shift", None):
+                for tid in now_dirty:                  # guests just left in the 3D café: send a cleaner now
+                    day.shift.urgent("table_dirty", tid)
         return {"changed": changed}
 
     router.sync_unity_state = sync_unity_state
