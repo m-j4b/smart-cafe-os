@@ -659,6 +659,12 @@ if hasattr(data, "eta_hook"):
 @app.on_event("startup")
 async def _watch_loop_ref():
     _loop_ref["loop"] = asyncio.get_running_loop()
+    if os.getenv("CAFE_CLOSED_START", "1") == "1" and not judges_router.day.running:
+        try:                                   # the server starts with the café closed: empty floor map, lamps off
+            data.close_floor()
+        except Exception as e:
+            print("close_floor skipped:", e)
+
 
 
 @app.get("/api/watch")

@@ -1,5 +1,5 @@
 /* Judges Control Panel. Tokens and the floor map live in theme.css. */
-@import url("/static/theme.css?v=2");
+@import url("/static/theme.css?v=3");
 
 :root { --brand: var(--blue); --brand-dk: var(--blue-dk); --brand-soft: var(--blue-soft); font-family: var(--f-body); color: var(--ink); }
 * { box-sizing: border-box; min-width: 0; }

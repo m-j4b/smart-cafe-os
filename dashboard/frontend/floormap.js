@@ -41,10 +41,10 @@ window.FloorMap = (() => {
     return [((i % cols) + 0.5) * (100 / cols), 14 + (Math.floor(i / cols) + 0.5) * (76 / rows)];
   }
 
-  function html(tables, alerts = [], { selected = "", flash = new Set() } = {}) {
+  function html(tables, alerts = [], { selected = "", flash = new Set(), closed = false } = {}) {
     const cafe = useCafe(tables);
     const nodes = tables.map((t, i) => {
-      const s = status(t, alerts);
+      const s = closed ? { key: "off", ar: "مسكّرة", icon: "", rank: 0 } : status(t, alerts);
       const [x, y] = cafe ? toPct(CAFE[t.table_id]) : spot(i, tables.length);
       const seats = Math.max(1, Number(t.seats) || 2);
       const chairs = Array.from({ length: Math.min(seats, 10) }, (_, k) =>

@@ -212,6 +212,10 @@ class DayEngine:
         if was and self.procurement:
             self.procurement.to_real_time()
         if was and not quiet:
+            try:
+                self.data.close_floor(by="day_stopped")
+            except Exception:
+                pass
             await self.react(self.cmd_id, "day_stopped", None, f"أُوقف اليوم عند {hhmm(self.clock)}",
                              self._summary_lines(), "info", "day", ("all",))
             await self.push(force=True)
@@ -524,6 +528,10 @@ class DayEngine:
                 except Exception:
                     pass
         await self._close_stock()
+        try:                                     # closed: the floor map shows an empty café, like the lamps
+            self.data.close_floor(by="closing")
+        except Exception:
+            pass
         if self.shift:
             try:
                 await self.shift.on_day_closing()        # the agent writes the end-of-day report file

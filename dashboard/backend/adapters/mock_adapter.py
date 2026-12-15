@@ -556,6 +556,17 @@ class MockAdapter(DataAdapter):
             changed = self._set_state(t, state, by="camera", **evidence)
         return changed
 
+    def close_floor(self, by="closed"):
+        """The café is closed: every table empty and clean, no open tab on it (the demo seed in
+        mock_data.json showed guests, a spill and a lost bag on a closed café)."""
+        with self._lock:
+            for t in self.tables.values():
+                t["guests"] = 0
+                t["guest_needs"], t["declared_allergies"] = [], []
+                t["active_order_id"] = None
+                if t["state"] != "Clean":
+                    self._set_state(t, "Clean", by=by)
+
     def record_entry(self, guests, wheelchair=False, by="camera"):
         """Door camera saw people come in (counted as visitors when they sit down)."""
         self.log_event("DOOR_ENTRY", guests=int(guests or 1), wheelchair=bool(wheelchair), by=by)

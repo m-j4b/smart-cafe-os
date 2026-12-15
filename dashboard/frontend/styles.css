@@ -1,5 +1,5 @@
 /* Manager dashboard. Tokens and the floor map live in theme.css. */
-@import url("/static/theme.css?v=2");
+@import url("/static/theme.css?v=3");
 
 :root { --brand: var(--blue); --brand-dk: var(--blue-dk); --brand-soft: var(--blue-soft); --panel: var(--card); --bg: var(--card-3);
         --info: var(--blue); --band: var(--navy); font-family: var(--f-body); color: var(--ink); }

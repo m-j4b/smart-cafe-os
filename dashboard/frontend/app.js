@@ -232,9 +232,11 @@ function renderFloor() {
   // show the table the manager picked, otherwise the most urgent one
   const sel = tables.find((t) => t.table_id === state.selected) || [...tables].sort((a, b) => rank(b) - rank(a))[0];
   const focused = document.activeElement?.closest?.("#floormap [data-pick]")?.dataset.pick;
-  $("floormap").innerHTML = FloorMap.html(tables, alerts, { selected: sel?.table_id, flash: state.flash });
+  $("floormap").innerHTML = FloorMap.html(tables, alerts, { selected: sel?.table_id, flash: state.flash, closed: state.closed });
   if (focused) $("floormap").querySelector(`[data-pick="${CSS.escape(focused)}"]`)?.focus();
-  $("floor-banner").innerHTML = FloorMap.banner(tables, alerts);
+  $("floor-banner").innerHTML = state.closed
+    ? `<div class="fm-banner st-off" role="status"><span aria-hidden="true">🌙</span><b>الكافيه مسكّر هلأ: كل الطاولات فاضية واللمبات طافية</b></div>`
+    : FloorMap.banner(tables, alerts);
   $("floor-legend").innerHTML = FloorMap.legend();
   renderTicket(sel, alerts);
 }
@@ -636,6 +638,9 @@ function setSimPill(s) {
 function setDayPill(d) {
   const p = $("day-pill");
   const on = d && ["running", "paused"].includes(d.status);
+  const was = state.closed;
+  state.closed = !!d && !on;                 // the floor map goes dark with the lamps when the café is closed
+  if (was !== state.closed && state.tables) { try { renderFloor(); } catch { /* panel not on page */ } }
   p.hidden = !on && d?.status !== "finished";
   if (p.hidden) return;
   p.textContent = d.status === "finished" ? `🌙 الكافيه مسكّر` :
