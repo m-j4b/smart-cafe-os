@@ -19,6 +19,10 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from . import persist
+persist.restore()          # history (books, reports, stock, footfall...) back from the database BEFORE anything reads data/
+persist.start()
+
 from .adapters import NotSupported, PREP_STATUSES, TABLE_STATES, get_adapter
 from .agent import EFFORT, MODEL, AgentError, OrderAgent
 from .decisions import DecisionLog
@@ -617,7 +621,26 @@ def _close_books(partial=False):
     return row
 
 
-judges_router.day.close_books = _close_books
+def _close_books_and_save(partial=False):
+    row = _close_books(partial)
+    if not partial:                                # a closed day goes to the database at once, not in 30 s
+        import threading
+        threading.Thread(target=persist.save_now, daemon=True).start()
+    return row
+
+
+judges_router.day.close_books = _close_books_and_save
+
+
+@app.get("/api/persist")
+def persist_status():
+    """Where the café's history is kept (database or only local files) and the last save."""
+    return persist.view()
+
+
+@app.on_event("shutdown")
+def _persist_on_shutdown():
+    persist.save_now()
 judges_router.day.spills = Spills(judges_router.day)                 # spills: happen -> seen -> decided -> cleaned -> checked
 judges_router.day.vision_table = lambda t: vision_router.hub.tables.last.get(t) if vision_router.hub.vision_live() else None      # cameras, not timers, say when a table is clean
 judges_router.day.vision_covers = lambda t: vision_router.hub.vision_live() and t in vision_router.hub.tables.best \

@@ -6,6 +6,9 @@ anthropic>=2.17
 qrcode>=7.4
 pywebpush>=2.0
 
+# keeps the books/reports/stock history in a database (DATABASE_URL = any Postgres, e.g. Render's free one)
+pg8000>=1.30
+
 # YOLO on the cameras, light version (no torch): runs data/models/people.onnx + tables.onnx on the CPU.
 # Fits Render's free plan (~290 MB in total).
 onnxruntime>=1.18
