@@ -1,6 +1,7 @@
 # Render.com blueprint: New > Blueprint > pick this repo. Free plan: sleeps after 15 min idle (first visit ~1 min).
-# The hosted copy runs the dashboard + agent. YOLO runs the light ONNX models (data/models/*.onnx, no torch)
-# at 1 frame a second, so it fits the free plan's 512 MB. Unity can stream to it from any PC.
+# The hosted copy runs the dashboard + agent. YOLO is OFF here: the free plan has 0.1 CPU and one YOLO frame needs
+# ~2 s of a full core, so the server stopped answering and Render restarted it whenever the 3D café streamed.
+# Run YOLO on a PC (dashboard\run.bat, CAFE_YOLO=1). Unity is asked for 3 live frames a second.
 services:
   - type: web
     name: smart-cafe-os
@@ -14,7 +15,9 @@ services:
       - key: PYTHON_VERSION
         value: 3.12.8
       - key: CAFE_YOLO
-        value: "1"
+        value: "0"
+      - key: CAFE_VISION_FPS
+        value: "3"
       - key: CAFE_YOLO_BACKEND
         value: onnx
       - key: CAFE_YOLO_MAX_FPS

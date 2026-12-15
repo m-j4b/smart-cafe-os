@@ -66,6 +66,8 @@ class DayEngine:
         self.shift = None                    # app.py: ShiftAgent (goal-driven Claude agent); owns the floor when active
         self.on_finished = None              # judges.py: autopilot starts the next day
         self.turbo = False                   # "skip 10 working days": real days, no waiting
+        self.watching = lambda: False        # judges.py: True while a dashboard / judges page is open
+        self.human_orders = set()            # app.py: orders a real person placed (table page): never auto-signed
         self.last_books = None               # the books row of the last closed day
         self.scene = {}                      # table -> (state, guests, ts) as the Unity scene reports it
         self.calendar = Calendar()           # the simulated date: weekday drives the customer flow
@@ -1179,8 +1181,13 @@ class DayEngine:
                     await self.agent(f"{o['table_id']} ينتظر موافقتك منذ 5 دقائق",
                                      [f"⏳ الطلب {o['order_id']} ({o['total_jod']:.2f} JOD) بانتظار المدير في قائمة الموافقات"],
                                      "warn", o["table_id"], "notify_manager", order_id=o["order_id"])
-                elif self.mode == "demo" and m - info["seen"] >= 9 and not info.get("signed"):
-                    info["signed"] = True              # simulated manager (demo only): checks the holds and approves
+                elif self.mode == "demo" and m - info["seen"] >= 9 and not info.get("signed") \
+                        and o.get("source") != "cashier" and o["order_id"] not in self.human_orders \
+                        and self.demo_manager_may_sign():
+                    # simulated manager (demo only) for the SIMULATED guests' held orders, and only while nobody
+                    # watches: an order a real person placed (table page / cashier), or any held order while the
+                    # dashboard is open, always waits for a human decision in the approval queue
+                    info["signed"] = True
                     try:
                         ap = next(a for a in self.data.get_approvals("pending") if a.get("order_id") == o["order_id"])
                         self.data.decide(ap["approval_id"], "approve", "المدير راجع الطلب ووافق (محاكاة)")
@@ -1478,7 +1485,10 @@ class DayEngine:
                     except Exception:
                         pass
             for prop in self.pantry.plan(self.procurement):
-                await self.stock_proposal(prop, by="agent")
+                try:                          # one bad draft must never stop the whole day
+                    await self.stock_proposal(prop, by="agent")
+                except Exception as e:
+                    print("stock proposal skipped:", e)
             return
         if self.running:                      # drafts the agent made earlier (e.g. when an item just went low)
             for old in self.procurement.list("draft"):
@@ -1501,11 +1511,26 @@ class DayEngine:
         if self.running:
             self.later(DEMO_MANAGER_APPROVES_AFTER, self._demo_manager_signs, po["po_id"])
 
+    def demo_manager_may_sign(self):
+        """The simulated manager signs ONLY when no person is watching (no dashboard open) or during the fast
+        "skip days" run, so an unattended café never runs out of stock. While someone has the dashboard open,
+        every purchase order waits for a real human decision."""
+        if self.turbo:
+            return True
+        try:
+            return not self.watching()
+        except Exception:
+            return False
+
     async def _demo_manager_signs(self, po_id):
         try:
             po = self.procurement.get(po_id)
             if po["status"] != "draft":
                 return                       # a real person already approved, edited or rejected it
+            if not self.demo_manager_may_sign():
+                if self.running:             # a person is watching: it waits for them; look again later
+                    self.later(DEMO_MANAGER_APPROVES_AFTER, self._demo_manager_signs, po_id)
+                return
             po = self.procurement.approve(po_id, "signed by the simulated manager (demo day)", by="manager (demo)")
         except Exception:
             return

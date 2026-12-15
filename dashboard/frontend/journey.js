@@ -78,7 +78,7 @@ window.Journey = (() => {
       <div class="jr-body"></div></div>`;
     const $ = (q) => el.querySelector(q);
     if (window.CamView) S.cam = CamView.mount($(".jr-cam"), { compact: true,
-      empty: "بانتظار بث يونيتي… شغّل يونيتي واضغط Play، وبتشوف الرحلة هون بعيون الشخصية أو من الكاميرات" });
+      empty: "بانتظار المحاكاة ثلاثية الأبعاد… بتشتغل لحالها لما تبدأ بشخصية (أو اضغط ▶ بالمربع تحت). أول تحميل بياخذ دقيقة تقريباً." });
     function liveView(mode) {
       $(".jr-live").hidden = !S.j;
       $(".jr-live-mode").textContent = mode === "cctv" ? "· كاميرا المراقبة اللي شايفتك" : "· بعيون الشخصية";
@@ -214,7 +214,7 @@ window.Journey = (() => {
       const b = e.target.closest("button"); if (!b || b.disabled) return;
       try {
         if (b.dataset.nav) { const n = S.personas.length; S.idx = (S.idx + Number(b.dataset.nav) + n) % n; render(); return; }
-        if (b.dataset.p) { S.j = await api("/api/journey/start", { persona: b.dataset.p }); S.phoneOpen = false; S.forget = ""; liveView("pov"); }
+        if (b.dataset.p) { window.SimDock?.start(); S.j = await api("/api/journey/start", { persona: b.dataset.p }); S.phoneOpen = false; S.forget = ""; liveView("pov"); }
         else if (b.dataset.view) { await api(`/api/journey/${S.j.id}/view`, { mode: b.dataset.view }); S.j.view = b.dataset.view; liveView(b.dataset.view); }
         else if (b.dataset.talk) { await api(`/api/seating/${b.dataset.talk}/answer`, { key: b.dataset.key }); }
         else if (b.dataset.sit) { S.j = { ...S.j, ...(await api(`/api/journey/${S.j.id}/step`, { step: "sit", table: b.dataset.sit })) }; }

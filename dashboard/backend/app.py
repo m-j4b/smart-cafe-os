@@ -11,6 +11,7 @@ import json
 import os
 import time
 import secrets
+import time
 from pathlib import Path
 
 from fastapi import Body, FastAPI, HTTPException, Request
@@ -197,7 +198,11 @@ def menu_schema():
 
 @app.get("/api/tables")
 def tables():
-    return _call(data.get_tables)
+    rows = _call(data.get_tables)
+    # each table carries the state its lamp shows right now, so the floor map paints exactly what the lamp shows
+    cur = getattr(globals().get("lamps"), "current", None) or {}
+    return [{**t, "lamp": {"state": l["state"], "ar": l["ar"], "hex": l["hex"], "pattern": l["pattern"]}}
+            if (l := cur.get(t.get("table_id"))) else t for t in rows]
 
 
 @app.post("/api/tables/{table_id}/state")
@@ -207,6 +212,7 @@ def table_state(table_id: str, body: TableState):
 
 @app.get("/api/approvals")
 def approvals(status: str | None = None):
+    judges_router.day.queue_seen = time.time()     # a person has the approval queue open (dashboard or cashier)
     return _call(data.get_approvals, status)
 
 
@@ -423,6 +429,7 @@ def qr_order(body: QrOrder, request: Request):
                 [a for a in body.allergies if a], None, body.note.strip(), "qr", "", _empty_table_hold(table_id))
     order_id = res["order"]["order_id"]
     s["order_ids"].append(order_id)
+    judges_router.day.human_orders.add(order_id)     # a real person ordered: if it is held, only a human decides
     loyalty.track(order_id, s["card"])
     _announce_order(res, table_id)
 
@@ -1111,3 +1118,70 @@ def lamps_resend():
     """Arduino reconnected or Unity restarted: send every lamp again."""
     lamps.resend_all()
     return lamps.view()
+
+
+# ---------------- "generate a situation": a random real event, the agent decides, Gemini analyses ----------------
+SIM_SCENES = [("drink_spill", True), ("lost_bag", True), ("call_waiter", True), ("bill_request", True),
+              ("wheelchair_door", False), ("waitlist_group", False), ("customer_seated", True), ("supplier_delivery", False)]
+SIM_TITLES = {"drink_spill": "انسكاب مشروب", "lost_bag": "حقيبة منسية", "call_waiter": "زبون ينادي النادل",
+              "bill_request": "زبون يطلب الحساب", "wheelchair_door": "زبون على كرسي متحرك عند الباب",
+              "waitlist_group": "مجموعة بدون طاولة فاضية", "customer_seated": "زبون يجلس ويطلب",
+              "supplier_delivery": "وصول شحنة المورّد"}
+ANALYSE_PROMPT = ("أنت وكيل ذكاء اصطناعي يدير وردية مقهى. حصل موقف جديد، وتحت الإجراءات التي نفّذها النظام فعلاً بعده "
+                  "(من سجل القرارات الحقيقي). حلّل الموقف وقرارك بصراحة ولا تخترع إجراءات غير موجودة بالقائمة. "
+                  'ارجع JSON فقط: {"situation_ar": "...", "risk": "low|medium|high", "priority_ar": "...", '
+                  '"decision_ar": "...", "why_ar": "...", "needs_human_ar": "..."}. جمل قصيرة بالعربي.')
+
+
+def _gemini_analyse(scene, actions):
+    key = os.getenv("GEMINI_API_KEY")
+    if not key:
+        return None
+    import urllib.request
+    model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    text = json.dumps({"الموقف": scene, "الإجراءات_المنفذة": actions}, ensure_ascii=False)[:3500]
+    body = {"systemInstruction": {"parts": [{"text": ANALYSE_PROMPT}]},
+            "contents": [{"role": "user", "parts": [{"text": text}]}],
+            "generationConfig": {"temperature": 0.3, "maxOutputTokens": 600, "responseMimeType": "application/json"}}
+    req = urllib.request.Request(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                                 data=json.dumps(body).encode(), method="POST",
+                                 headers={"Content-Type": "application/json", "x-goog-api-key": key})
+    try:
+        with urllib.request.urlopen(req, timeout=12) as r:
+            out = json.loads(r.read().decode())
+        t = "".join(p.get("text", "") for p in out["candidates"][0]["content"]["parts"])
+        res = json.loads(t[t.find("{"): t.rfind("}") + 1])
+        return {**{k: str(res.get(k, ""))[:300] for k in ("situation_ar", "priority_ar", "decision_ar", "why_ar", "needs_human_ar")},
+                "risk": res.get("risk") if res.get("risk") in ("low", "medium", "high") else "medium", "model": model}
+    except Exception as e:
+        return {"error": str(e)[:160]}
+
+
+@app.post("/api/agent/simulate")
+async def agent_simulate():
+    """Generate a NEW random situation (a real event through the normal event path, never a scripted result),
+    let the agent react, then return what it really did (decision log) and Gemini's analysis of it."""
+    import random
+    d = judges_router.day
+    if not d.running:
+        raise HTTPException(409, "الكافيه مسكّر هلأ: استنى اليوم الجديد يبلّش")
+    tables = [t["table_id"] for t in _call(data.get_tables)]
+    busy = [t["table_id"] for t in _call(data.get_tables) if t["state"] == "Occupied" or t.get("guests")]
+    sc, needs_table = random.choice(SIM_SCENES)
+    table = random.choice(busy or tables) if needs_table else None
+    start = datetime.now().isoformat(timespec="seconds")
+    r = await judges_router.scenario(sc, table)
+    title = SIM_TITLES.get(sc, sc)
+    shift.wake(f"new situation: {sc}")
+    await asyncio.sleep(5)                       # the agent's own cycle reacts (it runs every few seconds)
+    acts = [{"title": x.get("title"), "tools": [t["tool"] for t in x.get("tools", [])], "result": x.get("result"),
+             "source": x.get("source")}
+            for x in list(decisions.items) if (x.get("ts") or "") >= start and x.get("kind") != "situation_analysis"][-8:]
+    scene = {"event": sc, "title_ar": title, "table": table, "clock": d.status().get("clock")}
+    analysis = await asyncio.to_thread(_gemini_analyse, scene, acts) if acts else None
+    decisions.record("shift_agent", "situation_analysis", f"New situation {sc}{(' · ' + table) if table else ''}: analysed",
+                     [{"tool": "gemini.generateContent", "ok": bool(analysis and not analysis.get("error")),
+                       "note": (analysis or {}).get("model") or (analysis or {}).get("error") or "no key"}],
+                     (analysis or {}).get("decision_ar") or "", (analysis or {}).get("risk") or "low", table)
+    return {"ok": True, "scene": scene, "mode": r.get("mode") if isinstance(r, dict) else None,
+            "actions": acts, "analysis": analysis}

@@ -505,6 +505,10 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
                     lambda: bool(has_credentials()), procurement, decisions)
     router.day = day
     router.hub = hub
+    # someone is watching = a dashboard / judges page is open, or any page (cashier...) read the approval queue in the
+    # last 60 s. While someone watches, held orders and purchase orders wait for a human decision.
+    day.queue_seen = 0.0
+    day.watching = lambda: bool(hub.dash) or time.time() - day.queue_seen < 60
     router.personas = personas
     if desk:
         desk.listeners.append(day.on_alert)
@@ -523,8 +527,19 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
                                                  "camera": "back_door_cam"}), "supplier")
         procurement.on_arrival = supplier_arrives
 
+    def unity_alive(within=15.0):
+        return any(time.time() - hub.seen.get(w, 0) < within for w in hub.unity)
+
     async def watch_day_ack(cmd):
-        await asyncio.sleep(float(timing.get("unity_ack_timeout_s", 4)))
+        # Unity WebGL in a browser needs ~20 s to load its scene before it reads its first command. Giving up after
+        # 4 s made the server run its own (invisible) guests while Unity ran its own: two cafés out of step.
+        # So: wait while Unity is still connected and talking, and fall back to demo only if it is gone or silent.
+        waited = float(timing.get("unity_ack_timeout_s", 4))
+        await asyncio.sleep(waited)
+        patience = float(os.getenv("CAFE_UNITY_LOAD_S", "60"))
+        while cmd["id"] in hub.pending and waited < patience and unity_alive():
+            await asyncio.sleep(1)
+            waited += 1
         if hub.pending.pop(cmd["id"], None) and day.cmd_id == cmd["id"] and day.mode == "unity":
             day.switch_to_demo()
             await hub.to_dash({"type": "notice", "command_id": cmd["id"], "kind": "warn", "ts": _now(),
@@ -896,7 +911,7 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
     @router.websocket("/ws/unity")
     async def ws_unity(ws: WebSocket):
         await ws.accept()
-        # ONE 3D café drives the server's day (Mohammad's PC or the first judge who opened /sim).
+        # ONE 3D café drives the server's day (the team's PC or the first judge who opened /sim).
         # A second one is told it's busy and to watch the cameras on the dashboard; a silent (dead) one is replaced.
         stale = float(os.getenv("CAFE_UNITY_STALE_S", "30"))
         for old in list(hub.unity):
@@ -936,6 +951,10 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
                 if kind == "ack":
                     cid = msg.get("command_id")
                     hub.pending.pop(cid, None)
+                    if cid and cid == day.cmd_id and day.running and day.mode == "demo" and not day.turbo:
+                        # Unity answered "start day" after the server had already fallen back to demo:
+                        # hand today back to the 3D café so there is one café, not two
+                        spawn(unity_joined())
                     await hub.to_dash({"type": "unity_ack", "command_id": cid, "status": msg.get("status", "started"),
                                        "ts": _now()})
                 elif kind == "event":
@@ -946,10 +965,15 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
                         continue
                     if ev.command_id:
                         hub.pending.pop(ev.command_id, None)
-                    r = await handle_event(ev, "unity")
+                    try:
+                        r = await handle_event(ev, "unity") or {}
+                    except Exception as e:      # one bad event must never drop the whole Unity link
+                        r = {"kind": "error", "title_ar": f"تعذّر تطبيق الحدث: {str(e)[:120]}"}
+                    # quiet events (guest walking, door counts...) return only {"ok": True}: no "kind"/"title_ar".
+                    # Reading r["kind"] there raised KeyError and closed the socket every few seconds.
                     await ws.send_text(json.dumps({"type": "event_result", "command_id": ev.command_id,
-                                                   "event": ev.event, "ok": r["kind"] != "error",
-                                                   "title_ar": r["title_ar"]}, ensure_ascii=False))
+                                                   "event": ev.event, "ok": r.get("kind") != "error",
+                                                   "title_ar": r.get("title_ar", "")}, ensure_ascii=False))
                 elif kind == "unity_state":          # the 3D scene's own table picture (fills what cameras don't see)
                     r = await sync_unity_state(msg)
                     if r.get("changed"):

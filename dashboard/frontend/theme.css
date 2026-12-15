@@ -59,9 +59,12 @@ body {
 .fm-label { position: absolute; top: 97%; left: 50%; transform: translateX(-50%); white-space: nowrap; z-index: 2;
   font-size: clamp(9.5px, 1.5cqw, 12.5px); font-weight: 600; padding: 2px 9px; border-radius: 99px; background: var(--card); color: var(--ink); }
 .fm-badge { position: absolute; top: -2%; right: -2%; z-index: 2; font-size: clamp(14px, 2.6cqw, 22px); line-height: 1; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .5)); }
-.st-off { --c: #5b6070; } .st-free { --c: #2fbf7a; } .st-busy { --c: #4b83ff; } .st-reserved { --c: #c9b98d; } .st-clean { --c: #f0a12c; }
-.st-help { --c: #ff5460; } .st-bill { --c: #f2c04f; } .st-lost { --c: #a879ff; }
-.fm-table.st-help .fm-top, .fm-table.st-bill .fm-top { animation: fm-pulse 1.3s ease-out infinite; }
+/* floor-map colours = the table lamp colours (backend/lamps.py): green free · soft white occupied · blue needs staff
+   · yellow needs cleaning · purple reserved · red problem · grey off */
+.st-off { --c: #5b6070; } .st-free { --c: #00c83c; } .st-busy { --c: #e6dcc3; } .st-reserved { --c: #a64dff; } .st-clean { --c: #ffbe00; }
+.st-help { --c: #1f7bff; } .st-problem { --c: #ff2b2b; }
+.st-bill { --c: #1f7bff; } .st-lost { --c: #ff2b2b; }   /* old keys, kept for any page still using them */
+.fm-table.st-help .fm-top, .fm-table.st-problem .fm-top { animation: fm-pulse 1.3s ease-out infinite; }
 .fm-table.flash .fm-top { animation: fm-flash .5s ease-in-out 7; }
 @keyframes fm-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--c) 75%, transparent); } 100% { box-shadow: 0 0 0 18px transparent; } }
 @keyframes fm-flash { 50% { transform: scale(1.14); filter: brightness(1.5); } }

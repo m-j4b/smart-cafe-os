@@ -34,10 +34,11 @@ STATES = {
     "off":        ("الكافيه مسكّر", (0, 0, 0), "solid", 0),
 }
 # the legend people see: one line per colour
-GROUPS = [("free", "أخضر", "فاضية ونظيفة، تفضّل اقعد"), ("occupied", "أبيض خافت", "عليها زباين وكل شي تمام"),
-          ("call", "أزرق بيومض", "محتاجة موظف (نداء، حساب، طلب جاهز)"), ("dirty", "أصفر", "بدها تنظيف"),
-          ("reserved", "بنفسجي", "محجوزة أو بانتظار مجموعة"), ("spill", "أحمر بيومض", "مشكلة: انسكاب، غرض منسي، طلب غلط"),
-          ("off", "طافية", "الكافيه مسكّر")]
+# Same 7 states, names and order as the floor map (frontend/floormap.js STATUS), so map and lamp always agree.
+GROUPS = [("free", "أخضر", "متاحة"), ("occupied", "أبيض خافت", "مشغولة"),
+          ("call", "أزرق بيومض", "تحتاج موظف (نداء، حساب، طلب جاهز)"), ("dirty", "أصفر", "تحتاج تنظيف"),
+          ("reserved", "بنفسجي", "محجوزة (حجز أو بانتظار مجموعة)"), ("spill", "أحمر بيومض", "مشكلة (انسكاب، غرض منسي، طلب غلط)"),
+          ("off", "طافية", "مسكّرة")]
 HOLD_S = 4.0          # a lamp keeps a state at least this long before it drops to a calmer one (no flicker)
 PATTERN_CODE = {"solid": 0, "blink": 1, "fast": 2, "pulse": 3}
 
