@@ -241,14 +241,16 @@ class ShiftAgent:
         if not res:
             if self.decisions:
                 self.decisions.record("shift_agent", "goal_plan", "Gemini unavailable: keyword plan kept",
-                                      [self.goal_llm.last_error or ""], "planning", "low")
+                                      [{"tool": "gemini.generateContent", "ok": False, "note": self.goal_llm.last_error or ""}],
+                                      "keyword plan kept", "low")
             return False
         self._use_plan(res[0], "gemini", res[1])
         self.tool_counts["goal_plan"] = self.tool_counts.get("goal_plan", 0) + 1
         focus = [o.key for o in res[0] if o.why.startswith("🧠")]
         if self.decisions:
             self.decisions.record("shift_agent", "goal_plan", f"Gemini split the goal into {len(focus)} steps: {', '.join(focus)}",
-                                  [f"not covered: {x}" for x in res[1]], "planning", "low")
+                                  [{"tool": "gemini.generateContent", "ok": True, "note": GoalPlanner.model()}],
+                                  ("not covered: " + " · ".join(res[1])) if res[1] else "every part of the goal has a tool", "low")
         self.inbox.append({"ts": _now(), "clock": self._clock(), "event": "new_goal", "goal": goal, "by": "gemini plan"})
         if self._wake:
             self._kick()

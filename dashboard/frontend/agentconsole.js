@@ -121,6 +121,10 @@ window.AgentConsole = (() => {
         <textarea class="ac-goal" rows="2" style="width:100%"></textarea>
         <div class="ac-row"><button class="pri ac-set">🎯 أعطِ الهدف للوكيل</button><button class="ac-def">رجّع الهدف الافتراضي</button></div>
         <div class="ac-psrc ac-muted" style="margin:6px 0"></div><div class="ac-myplan" style="display:grid;gap:6px"></div></div>
+      <div class="ac-box"><h4>🎲 موقف جديد: الوكيل يقرر ويحلل</h4>
+        <div class="sub">النظام يولّد موقفاً عشوائياً حقيقياً بالكافيه (انسكاب، نداء، كرسي متحرك، مجموعة بلا طاولة، شحنة…)، الوكيل يتصرف لحاله، وGemini يحلل الموقف وقرار الوكيل.</div>
+        <div class="ac-row"><button class="pri ac-sim">🎲 ولّد موقف جديد وخلّي الوكيل يحلله</button></div>
+        <div class="ac-simout" style="display:grid;gap:8px;margin-top:8px"></div></div>
       <div class="ac-box"><h4>⚡ قراراته لحظة بلحظة</h4><div class="sub">كل قرار: الساعة · شو عمل · ليش · الأداة اللي استعملها · وهل تأكد إنه صار</div><div class="ac-feed"></div></div>
       <details class="ac-more"><summary>🏁 شروط المسابقة للوكيل (مع الدليل الحي) · 📏 أداؤه</summary>
         <div class="ac-gate" style="margin-top:8px"></div><div class="ac-kpis" style="margin-top:8px"></div></details>
@@ -242,6 +246,26 @@ window.AgentConsole = (() => {
     }
     $(".ac-set").onclick = () => { $(".ac-psrc").textContent = "⏳ الوكيل بيخطط…"; act(() => api("/api/shift/goal", { goal: $(".ac-goal").value }), (r) => { typed = false;
       return r.plan_source === "gemini" ? "✓ Gemini قسّم الهدف لخطوات، والوكيل بلّش ينفّذ" : "✓ الوكيل استلم الهدف (خطة بالكلمات المفتاحية)"; }); };
+    $(".ac-sim").onclick = async () => {
+      const out = $(".ac-simout"), btn = $(".ac-sim");
+      btn.disabled = true;
+      out.innerHTML = `<div class="ac-obj"><b>⏳</b><div>بولّد موقف جديد، والوكيل بيتصرف وبيحلل…</div></div>`;
+      try {
+        const r = await api("/api/agent/simulate", {});
+        const s = r.scene || {}, a = r.analysis || {};
+        const RISK = { high: "🔴 عالي", medium: "🟠 متوسط", low: "🟢 منخفض" };
+        out.innerHTML = `<div class="ac-obj"><b>🎲</b><div><b>الموقف:</b> ${esc(s.title_ar || s.event)}${s.table ? " · " + esc(s.table) : ""}<small>الساعة ${esc(s.clock || "")} · حدث حقيقي دخل نظام الكافيه</small></div></div>
+          <div class="ac-obj"><b>⚡</b><div><b>شو عمل الوكيل (من سجل القرارات الحقيقي):</b>${(r.actions || []).map((x) =>
+            `<small>• ${esc(x.title || "")}${x.tools && x.tools.length ? " · 🔧 " + esc(x.tools.join("، ")) : ""}${x.result ? " ← " + esc(x.result) : ""}</small>`).join("") || "<small>لسا ما في إجراء مسجّل</small>"}</div></div>
+          ${a.error || !r.analysis ? `<div class="ac-obj"><b>🧠</b><div>التحليل غير متاح${a.error ? ": " + esc(a.error) : " (ما في مفتاح Gemini على هالجهاز)"}</div></div>` :
+          `<div class="ac-obj"><b>🧠</b><div><b>تحليل الوكيل (Gemini · ${esc(a.model || "")})</b>
+            <small><b>الموقف:</b> ${esc(a.situation_ar)}</small><small><b>الخطورة:</b> ${RISK[a.risk] || esc(a.risk)} · <b>الأولوية:</b> ${esc(a.priority_ar)}</small>
+            <small><b>القرار:</b> ${esc(a.decision_ar)}</small><small><b>ليش:</b> ${esc(a.why_ar)}</small>
+            <small><b>بده إنسان؟</b> ${esc(a.needs_human_ar)}</small></div></div>`}`;
+      } catch (e) { out.innerHTML = `<div class="ac-obj"><b>⚠️</b><div>${esc(e.message)}</div></div>`; }
+      btn.disabled = false;
+      load();
+    };
     $(".ac-def").onclick = () => act(() => api("/api/shift/goal", { goal: "" }), () => { typed = false; return "✓ رجع لشغل الوردية الكامل"; });
     $(".ac-wake").onclick = () => act(() => api("/api/shift/wake", {}), () => "✓ الوكيل بيراجع الوضع");
     $(".ac-rep").onclick = () => act(() => api("/api/shift/report", { period: "shift" }), (r) => { window.open(r.url, "_blank"); return "✓ " + r.file; });
