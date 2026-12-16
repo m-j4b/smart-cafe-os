@@ -166,7 +166,8 @@ window.CamView = (() => {
       if (st.active && st.active.alias) { S.alias = st.active.alias; S.camera = st.active.camera; S.cctv = st.active.cctv; sub(); }
       $(".cv-status").textContent = S.unity ? "● Unity متصل" : "○ Unity غير متصل";
       const y = st.yolo || {};
-      $(".cv-yolo").textContent = y.error ? `YOLO: ${y.error}` : y.model ? `YOLO: ${y.model} · ${y.fps} fps` : "YOLO: بانتظار أول إطار";
+      $(".cv-yolo").textContent = y.edge && S.edge ? `YOLO: بيشتغل بالمتصفح (السيرفر صغير) · ${y.fps || 0} fps`
+        : y.error ? `YOLO: ${y.error}` : y.model ? `YOLO: ${y.model} · ${y.fps} fps` : "YOLO: بانتظار أول إطار";
       if (!S.unity) { $(".cv-empty").hidden = false; $(".cv-live").hidden = true; }
     }
 
@@ -178,7 +179,7 @@ window.CamView = (() => {
           try {
             const bmp = await createImageBitmap(ev.data);
             if (S.bmp && S.bmp.close) S.bmp.close();
-            S.bmp = bmp; S.frames++; S.lastFrame = performance.now();
+            S.bmp = bmp; S.frames++; S.fno = (S.fno || 0) + 1; S.lastFrame = performance.now();
             $(".cv-empty").hidden = true; $(".cv-live").hidden = false;
             draw();
             const dt = performance.now() - S.t0;
@@ -198,7 +199,31 @@ window.CamView = (() => {
       if (S.lastFrame && performance.now() - S.lastFrame > 3000) { $(".cv-empty").hidden = false; $(".cv-live").hidden = true; }
     }, 1000);
     sub(); connect();
+    if (!opts.compact && opts.boxes !== false) edge();
     return { pick };
+
+    // The server has no CPU for YOLO (Render free plan): this browser runs the café's ONNX models on the live
+    // frame and sends the boxes back; the server shares them with every viewer and the table logic.
+    async function edge() {
+      let cfg; try { cfg = await (await fetch("/api/vision/edge")).json(); } catch { return; }
+      if (!cfg.enabled || !cfg.models?.length) return;
+      while (!el.offsetParent || !S.bmp) await new Promise((ok) => setTimeout(ok, 2000));   // only once the camera view is on screen
+      if (!window.EdgeYolo) await new Promise((ok) => { const sc = document.createElement("script"); sc.src = "/static/edgeyolo.js?v=1"; sc.onload = ok; sc.onerror = ok; document.head.appendChild(sc); });
+      if (!window.EdgeYolo) return;
+      const snap = document.createElement("canvas");
+      $(".cv-yolo").textContent = "YOLO: بيتحمّل بالمتصفح…";
+      S.edge = true;
+      window.EdgeYolo.start(cfg, () => {
+        if (!S.bmp || !el.offsetParent || S.cctv === false || /pov|journey|first.?person|player/i.test(`${S.alias || ""} ${S.camera || ""}`)) return null;
+        if (performance.now() - S.lastFrame > 3000) return null;
+        snap.width = S.bmp.width; snap.height = S.bmp.height;
+        snap.getContext("2d").drawImage(S.bmp, 0, 0);
+        return { img: snap, camera: S.camera, seq: S.fno };
+      }, (boxes, info) => {
+        send({ type: "edge_detections", camera: info.camera, seq: info.seq, fps: info.fps, boxes });
+        if (!S.det || performance.now() - S.detAt > 1500) { S.det = { boxes, model: "browser", fps: info.fps }; S.detAt = performance.now(); counts(); draw(); }
+      }, (e) => { $(".cv-yolo").textContent = `YOLO بالمتصفح: ${e.message || e}`; });
+    }
   }
 
   return { mount, GROUPS };

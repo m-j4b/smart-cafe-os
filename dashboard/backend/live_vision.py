@@ -19,7 +19,7 @@ import threading
 import time
 from pathlib import Path
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 
 from .staff_vision import StaffVision
 from .table_vision import TableVision, inside, is_customer, is_staff
@@ -407,6 +407,7 @@ class VisionHub:
         self.staff = StaffVision(self.tables)
         self.analysis_frames = 0
         self.analysed = {}                 # camera -> last detections (every camera, not only the live one)
+        self.edge_src, self.edge_at, self.edge_n = None, 0.0, 0   # browser YOLO (see edge_in)
 
     def vision_live(self):
         """True while the cameras decide table states: Unity sent the table map and analysis is fresh."""
@@ -473,11 +474,53 @@ class VisionHub:
             self.last_det = det
             asyncio.ensure_future(self.broadcast_text(json.dumps(det, ensure_ascii=False)))
 
+    # ---- YOLO in the viewer's browser ("edge"): used only while the server's own YOLO is not running
+    def edge_on(self):
+        return os.getenv("CAFE_EDGE_YOLO", "1") == "1" and not (self.yolo.enabled and self.yolo.models) \
+            and bool(find_onnx_models())
+
+    def edge_info(self):
+        models = []
+        for slot, p in find_onnx_models():
+            meta = p.with_suffix(".json")
+            try:
+                m = json.loads(meta.read_text())
+            except Exception:
+                continue                               # no class list next to the model: not offered to browsers
+            models.append({"slot": slot, "url": f"/api/vision/models/{slot}.onnx", "size": m.get("size", 640),
+                           "names": {str(k): v for k, v in m["names"].items()}})
+        return {"enabled": self.edge_on() and bool(models), "models": models, "class_ar": CLASS_AR,
+                "conf": self.yolo.conf, "max_fps": float(os.getenv("CAFE_EDGE_FPS", "2"))}
+
+    def edge_in(self, ws, cmd):
+        """Boxes a browser found on the live frame. One browser feeds at a time (the first; replaced after 10 s)."""
+        if not self.edge_on():
+            return
+        now = time.time()
+        if self.edge_src is not None and self.edge_src is not ws and now - self.edge_at < 10 and self.edge_src in self.viewers:
+            return
+        self.edge_src, self.edge_at = ws, now
+        boxes = []
+        for b in (cmd.get("boxes") or [])[:300]:
+            try:
+                bb = [max(0.0, min(1.0, float(v))) for v in b["bbox"]][:4]
+                name = str(b["name"])[:40]
+                boxes.append({"cls": int(b.get("cls", 0)), "name": name, "ar": CLASS_AR.get(name, name),
+                              "model": str(b.get("model", ""))[:20], "conf": round(float(b.get("conf", 0)), 3), "bbox": bb})
+            except Exception:
+                continue
+        self.edge_n += 1
+        self.yolo.fps = float(cmd.get("fps") or 0)
+        self._on_det({"type": "detections", "seq": cmd.get("seq"), "camera": cmd.get("camera") or self.active.get("camera"),
+                      "model": "browser: " + " + ".join(sorted({b["model"] for b in boxes} or {"onnx"})),
+                      "boxes": boxes, "fps": round(self.yolo.fps, 1), "ts": time.strftime("%H:%M:%S"), "live": True,
+                      "edge": True})
+
     def status(self):
         return {"type": "vision_status", "unity_connected": self.unity is not None, "viewers": len(self.viewers),
                 "fps": round(self.fps, 1), "frames": self.frames, "active": self.active,
                 "yolo": {"model": self.yolo.model_name, "models": self.yolo.info(), "fps": round(self.yolo.fps, 1), "error": self.yolo.error,
-                         "enabled": self.yolo.enabled},
+                         "enabled": self.yolo.enabled, "edge": self.edge_on(), "edge_frames": self.edge_n},
                 "cameras": (self.hello or {}).get("cameras", []), "groups": CAMERA_GROUPS,
                 "analysis": {"frames": self.analysis_frames, "cameras_analysed": len(self.analysed),
                              "tables_mapped": len(self.tables.best)}}
@@ -682,11 +725,27 @@ def make_vision_router(unity_fallback=None, data=None, on_table=None, protected=
                     await hub.unity.send_text(json.dumps(cmd))
                 elif cmd.get("type") == "status":
                     await ws.send_text(json.dumps(hub.status(), ensure_ascii=False))
+                elif cmd.get("type") == "edge_detections":
+                    hub.edge_in(ws, cmd)
         except WebSocketDisconnect:
             pass
         finally:
             task.cancel()
             hub.viewers.pop(ws, None)
+
+    @router.get("/api/vision/edge")
+    def edge_info():
+        """YOLO in the viewer's browser (onnxruntime-web) when the server has no CPU for it (Render free plan):
+        the same ONNX models, the browser sends its boxes back and the server uses them like its own."""
+        return hub.edge_info()
+
+    @router.get("/api/vision/models/{slot}.onnx")
+    def edge_model(slot: str):
+        from fastapi.responses import FileResponse
+        p = dict(find_onnx_models()).get(slot)
+        if not p:
+            raise HTTPException(404, "no such model")
+        return FileResponse(p, media_type="application/octet-stream", headers={"Cache-Control": "public, max-age=604800"})
 
     @router.get("/api/vision/live/status")
     def live_status():
