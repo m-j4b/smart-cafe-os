@@ -1,6 +1,13 @@
 # الاستضافة / Hosting the live demo
 
-## الطريقة الأسهل: Render.com (مجاني)
+## للعرض: رابط عام من جهازك (Cloudflare Quick Tunnel، مجاني بدون حساب)
+1. دبل كليك `dashboard\run_public.bat`.
+2. أول مرة بينزّل `cloudflared` وبيطلب تسكّر النافذة وتفتح الملف مرة ثانية.
+3. بتفتح نافذة للسيرفر، وبالنافذة الأولى بيطلع سطر فيه `https://xxxx.trycloudflare.com`. هاد الرابط العام (زِد عليه `/order` أو `/#judge` أو `/sim/` أو `/llm`).
+4. الرابط بيتغير كل مرة، وبيشتغل طالما الجهاز والنافذتين مفتوحين. كل شي شغال عليه: Unity وYOLO والأردوينو، لأنه نفس جهازك.
+5. Unity على جهاز ثاني: بخانة **Server Ip** حط رابط `https://xxxx.trycloudflare.com` كامل.
+## رابط دائم: Render.com (مجاني)
+> تم إيقاف النسخة على Render يوم 19 ديسمبر لأنها استهلكت الباندويث المجاني للشهر. بترجع تشتغل مع بداية الشهر الجاي، أو ارفعها على خطة مدفوعة.
 1. ارفع الريبو على GitHub.
 2. ادخل https://render.com وسجّل بحساب GitHub.
 3. **New → Blueprint** → اختر الريبو `smart-cafe-os` → **Apply**. ملف `render.yaml` فيه كل الإعدادات.
@@ -12,11 +19,3 @@
 - الخطة المجانية بتنام بعد 15 دقيقة بدون زيارات؛ أول فتحة بتاخذ حوالي دقيقة. افتح الرابط قبل ما الحكام يفتحوه.
 - النسخة المستضافة بتشتغل بوضع العرض (Demo Mode) مع يوم تلقائي (`CAFE_AUTOPILOT=1`)، بدون YOLO (الذاكرة المجانية 512MB ما بتكفي torch).
 - لربط Unity بالسيرفر المستضاف: بخانة **Server Ip** بـ `CafeServerClient` حط `https://smart-cafe-os.onrender.com`.
-
-## بديل سريع من جهازك: Cloudflare Tunnel
-وقت العرض المباشر (مع Unity وYOLO على جهازك):
-```powershell
-winget install Cloudflare.cloudflared
-cloudflared tunnel --url http://localhost:8000
-```
-بيطلع رابط `https://xxxx.trycloudflare.com` يشتغل طالما الجهاز والأمر شغالين. مناسب للعرض الحي، مش للرابط الدائم.

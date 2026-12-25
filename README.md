@@ -128,14 +128,14 @@ All data is **synthetic and made by the team**, no personal data: see [`docs/DAT
 
 ## 6. Live demo / الاستضافة
 
-**Live:** https://smart-cafe-os-dt7f.onrender.com/ · judges panel: `/#judge` · staff watch: `/watch?staff=H1` · guest menu: `/order` · ready board: `/board` · daily report: `/report` · 3D simulation: `/sim/`
+**Live demo from the team laptop:** double-click `dashboard\run_public.bat` → a public `https://xxxx.trycloudflare.com` link (Cloudflare Quick Tunnel, free). Pages: judges panel: `/#judge` · staff watch: `/watch?staff=H1` · guest menu: `/order` · ready board: `/board` · daily report: `/report` · 3D simulation in the browser (Unity WebGL): `/sim/` · LLM → Arduino LED rule (Gemini): `/llm`
 
-The free server sleeps after 15 minutes idle: the first visit takes about a minute to wake it.
+The Render copy (https://smart-cafe-os-dt7f.onrender.com/) was suspended on 19 Dec 2026 after using its free monthly bandwidth.
 
 `render.yaml` deploys the dashboard to Render.com (free). The hosted copy runs in Demo Mode with the autopilot day on. See `docs/HOSTING.md`.
 
 ## 7. Security notes
 - No keys or secrets in the repo (`.env`, `nfc_secret.txt` are git-ignored).
 - The demo has no staff login by design (judges' demo). Do not use it as-is in a real café.
-- The agent never uses an LLM to decide: all decisions are rules with thresholds in `dashboard/data/agent_config.json`, and risky ones wait for a human in the approval queue. The only optional LLM use is the wording of the guest menu assistant (`GEMINI_API_KEY`), limited to items the rule engine already picked.
+- The agent never uses an LLM to decide: all decisions are rules with thresholds in `dashboard/data/agent_config.json`, and risky ones wait for a human in the approval queue. Optional LLM use (`GEMINI_API_KEY`) is limited to two places: the wording of the guest menu assistant (only items the rule engine already picked), and the `/llm` course demo that turns a typed rule into a checked JSON rule for one Arduino LED.
 - Put `GEMINI_API_KEY` in `dashboard/.env` locally or in Render's Environment tab, never in a committed file.
