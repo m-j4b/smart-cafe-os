@@ -49,8 +49,14 @@ window.CamView = (() => {
 .cv-sub{display:flex;gap:6px;flex-wrap:wrap;min-height:0}
 .cv-sub button{padding:3px 10px;font-size:12px}
 .cv-sub button.on{background:#4ea3ff;color:#001a33;border-color:#4ea3ff}
-.cv-stage{position:relative;width:100%;aspect-ratio:4/3;background:#070b1c;border-radius:12px;overflow:hidden;direction:ltr}
-.cv-stage canvas{width:100%;height:100%;display:block}
+.cv-stage{position:relative;width:100%;aspect-ratio:var(--cv-ar,4/3);max-height:78vh;background:#070b1c;border-radius:12px;overflow:hidden;direction:ltr}
+.cv-stage canvas{width:100%;height:100%;display:block;object-fit:contain}
+.cv-fs{position:absolute;bottom:8px;left:8px;z-index:2;border:0;border-radius:8px;padding:6px 10px;background:rgba(0,0,0,.65);color:#fff;
+  font:700 13px/1.2 sans-serif;cursor:pointer}
+.cv-fs:hover{background:rgba(0,0,0,.85)}
+.cv-stage:fullscreen{max-height:none;width:100vw;height:100vh;aspect-ratio:auto;border-radius:0}
+.cv-stage:-webkit-full-screen{max-height:none;width:100vw;height:100vh;aspect-ratio:auto;border-radius:0}
+.cv-stage.cv-full{position:fixed;inset:0;z-index:9999;max-height:none;width:100vw;height:100vh;aspect-ratio:auto;border-radius:0}
 .cv-empty[hidden],.cv-live[hidden]{display:none!important}
 .cv-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#9aa7c7;font-weight:600;text-align:center;padding:20px}
 .cv-tag{position:absolute;top:8px;left:8px;background:rgba(0,0,0,.6);color:#fff;border-radius:6px;padding:3px 8px;font:700 12px/1.2 monospace}
@@ -84,7 +90,8 @@ window.CamView = (() => {
       <div class="cv-sub"></div>
       <div class="cv-stage"><canvas width="640" height="480"></canvas>
         <div class="cv-empty">${opts.empty || "بانتظار بث Unity على /ws/vision …<br><small>شغّل Unity واضغط Play</small>"}</div>
-        <span class="cv-tag" hidden></span><span class="cv-live" hidden>LIVE</span></div>
+        <span class="cv-tag" hidden></span><span class="cv-live" hidden>LIVE</span>
+        <button type="button" class="cv-fs" title="ملء الشاشة (Esc للخروج)">⛶ ملء الشاشة</button></div>
       <div class="cv-meta"><span class="cv-status">○ غير متصل</span><span class="cv-fps"></span><span class="cv-yolo"></span></div>
       <div class="cv-cats" role="group" aria-label="مربعات YOLO"><b>مربعات YOLO:</b>${CATS.map((c) =>
         `<label class="${c.sub ? "sub" : ""}" data-cat="${c.key}"><input type="checkbox" data-cat="${c.key}"> ${c.ar}</label>`).join("")}
@@ -119,6 +126,25 @@ window.CamView = (() => {
         pick(cur >= 0 ? grp.aliases[(cur + 1) % grp.aliases.length] : grp.aliases[0]);   // press again = next camera in the group
       }
     });
+    const stage = $(".cv-stage"), fsBtn = $(".cv-fs");
+    const fsOn = () => (document.fullscreenElement || document.webkitFullscreenElement) === stage || stage.classList.contains("cv-full");
+    function fsLabel() { fsBtn.textContent = fsOn() ? "✕ خروج (Esc)" : "⛶ ملء الشاشة"; }
+    function fsToggle() {
+      if (fsOn()) {
+        if (stage.classList.contains("cv-full")) stage.classList.remove("cv-full");
+        else (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      } else {
+        const req = stage.requestFullscreen || stage.webkitRequestFullscreen;
+        if (req) Promise.resolve(req.call(stage)).catch(() => stage.classList.add("cv-full"));
+        else stage.classList.add("cv-full");                 // no Fullscreen API (iPhone): fill the window instead
+      }
+      setTimeout(fsLabel, 50);
+    }
+    fsBtn.addEventListener("click", fsToggle);
+    canvas.addEventListener("dblclick", fsToggle);
+    document.addEventListener("fullscreenchange", fsLabel);
+    document.addEventListener("webkitfullscreenchange", fsLabel);
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && stage.classList.contains("cv-full")) { stage.classList.remove("cv-full"); fsLabel(); } });
     const cats = loadCats();
     function syncCats() {
       el.querySelectorAll(".cv-cats input[data-cat]").forEach((i) => { i.checked = !!cats[i.dataset.cat]; });
@@ -135,12 +161,14 @@ window.CamView = (() => {
 
     function draw() {
       if (!S.bmp) return;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.drawImage(S.bmp, 0, 0, canvas.width, canvas.height);
       const d = S.det;
       if (opts.compact || opts.boxes === false) return;   // YOLO boxes live only in the cameras tab, never in the trial / POV
       if (S.cctv === false || /pov|journey|first.?person|player/i.test(`${S.alias || ""} ${S.camera || ""}`)) return;   // the guest's eyes: never boxes
       if (!d || performance.now() - S.detAt > 1500) return;
-      const W = canvas.width, H = canvas.height;
+      const k = canvas.width / 640, W = canvas.width / k, H = canvas.height / k;
+      ctx.setTransform(k, 0, 0, k, 0, 0);
       ctx.lineWidth = 2; ctx.font = "bold 13px sans-serif"; ctx.textBaseline = "top";
       for (const b of d.boxes || []) {
         if (!cats[catOf(b.name)]) continue;
@@ -212,6 +240,10 @@ window.CamView = (() => {
           try {
             const bmp = await createImageBitmap(ev.data);
             if (S.bmp && S.bmp.close) S.bmp.close();
+            if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
+              canvas.width = bmp.width; canvas.height = bmp.height;
+              stage.style.setProperty("--cv-ar", `${bmp.width} / ${bmp.height}`);   // a variable, so full screen can still override it
+            }
             S.bmp = bmp; S.frames++; S.fno = (S.fno || 0) + 1; S.lastFrame = performance.now();
             $(".cv-empty").hidden = true; $(".cv-live").hidden = false;
             draw();
