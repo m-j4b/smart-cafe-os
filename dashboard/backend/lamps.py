@@ -68,6 +68,7 @@ class Arduino:
         self.ser, self.error, self.hello, self.sent = None, "", "", 0
         self.next_try, self.fresh = 0.0, False      # retry a missing board every 5 s; fresh = just (re)connected
         self.lock = threading.Lock()
+        self.buttons, self._rx = [], b""             # board v2: START / STOP button presses waiting for the server
 
     @property
     def enabled(self):
@@ -102,6 +103,29 @@ class Arduino:
                 self.error, self.ser = str(e)[:120], None
                 return False
 
+    def read_buttons(self):
+        """Board v2 sends "B,START" / "B,STOP" when a button is pressed. Never blocks; old boards send nothing."""
+        if not self.ser:
+            return
+        with self.lock:
+            try:
+                n = getattr(self.ser, "in_waiting", 0) or 0
+                if not n:
+                    return
+                self._rx += self.ser.read(n)
+            except Exception as e:
+                self.error, self.ser = str(e)[:120], None
+                return
+        *lines, self._rx = self._rx.replace(b"\r", b"\n").split(b"\n")
+        for raw in lines:
+            ln = raw.decode(errors="ignore").strip().upper()
+            if ln in ("B,START", "B,STOP"):
+                self.buttons.append(ln[2:])
+
+    def pop_buttons(self):
+        out, self.buttons = self.buttons, []
+        return out
+
     def status(self):
         return {"enabled": self.enabled, "port": self.port or None, "connected": bool(self.ser),
                 "board": self.hello or None, "error": self.error or None, "lines_sent": self.sent}
@@ -116,6 +140,33 @@ class Lamps:
         self.current = {}          # table -> lamp
         self.override = {}         # table -> (state, until_ts): a judge "lamp test" / agent escalation
         self.changes = 0
+        self.board_at = 0.0         # last time the board got the open/closed state + LCD numbers
+
+    def board_lines(self):
+        """Lines for board v2 (open/closed LEDs + LCD). Old boards ignore them."""
+        d = self.day
+        if d is None:
+            return []
+        is_open = bool(getattr(d, "running", False))
+        out = [f"O,{1 if is_open else 0}"]
+        s = getattr(d, "stats", {}) or {}
+        if is_open:
+            in_now = sum(int(l.get("guests") or 0) for l in self.current.values())
+            revenue = 0.0
+            try:
+                since = getattr(d, "started_real", "") or ""
+                revenue = sum(float(o.get("total_jod") or 0) for o in self.data.get_orders(None, True)
+                              if o.get("status") == "approved" and (o.get("created_at") or "") >= since)
+            except Exception:
+                pass
+            clock = (d.status().get("clock") if hasattr(d, "status") else "") or "--:--"
+            out.append(f"S,{clock},{in_now},{int(s.get('guests', 0))},{int(s.get('orders', 0))},{revenue:.2f}")
+        else:
+            r = getattr(d, "last_books", None)
+            if r:
+                out.append(f"R,{float(r.get('revenue_jod') or 0):.2f},{float(r.get('net_profit_jod') or 0):.2f},"
+                           f"{int(r.get('guests') or 0)},{int(r.get('orders') or 0)}")
+        return out
 
     @staticmethod
     def index(table):
@@ -206,6 +257,12 @@ class Lamps:
             if self.to_unity:
                 self.to_unity({"type": "table_lamp", "table": l["table"], "state": l["state"], "rgb": l["rgb"],
                                "hex": l["hex"], "pattern": l["pattern"]})
+        if self.arduino.enabled and self.arduino.ser is not None:
+            self.arduino.read_buttons()
+            if time.time() - self.board_at >= 5 or changed:     # LCD numbers every 5 s (and at once on a change)
+                self.board_at = time.time()
+                for ln in self.board_lines():
+                    self.arduino.send(ln)
         if changed and self.on_change:
             self.on_change(changed)
         return changed

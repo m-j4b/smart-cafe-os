@@ -705,7 +705,7 @@ if hasattr(data, "eta_hook"):
 @app.on_event("startup")
 async def _watch_loop_ref():
     _loop_ref["loop"] = asyncio.get_running_loop()
-    if os.getenv("CAFE_ALWAYS_ON", "1") == "1":
+    if os.getenv("CAFE_ALWAYS_ON", "0") == "1":      # off: the day starts only from the dashboard or the Arduino START button
         asyncio.ensure_future(_always_on())
 
 
@@ -1037,6 +1037,13 @@ lamps.link_status = lambda: {
     "day": judges_router.day.status_, "mode": judges_router.day.mode}
 if hasattr(data, "lamp_for"):
     data.lamp_for = lambda tid: lamps.current.get(tid)
+try:                                       # LLM instruction -> the LED on the same Arduino board (A3, X,1 / X,0)
+    from .llm_led import make_llm_led_router
+    app.include_router(make_llm_led_router(
+        get_det=lambda: vision_router.hub.last_det,
+        send=lambda line: lamps.arduino.ser is not None and lamps.arduino.send(line)))   # board missing: skip, never block
+except ImportError:
+    pass
 
 
 def world_state():
@@ -1118,12 +1125,29 @@ async def _lamp_loop():
             try:
                 if lamps.arduino.enabled:
                     await loop.run_in_executor(None, lamps.tick)     # serial writes stay off the event loop
+                    for b in lamps.arduino.pop_buttons():             # START / STOP buttons on the Arduino
+                        await _arduino_button(b)
                 else:
                     lamps.tick()
-            except Exception:
-                pass
+            except Exception as e:
+                print("lamps/arduino:", e)
             await asyncio.sleep(1)
     asyncio.ensure_future(run())
+
+
+async def _arduino_button(b):
+    """START opens today's day, STOP closes it and books it, so the LCD shows the day's report."""
+    d = judges_router.day
+    if b == "START" and not d.running:
+        await judges_router.day_action("start", d.speed if d.speed in (1, 2, 5, 10, 20) else 2, d.use_agent, "arduino")
+    elif b == "STOP" and d.running:
+        judges_router.autopilot = False
+        await judges_router.day_action("stop", origin="arduino")
+        try:
+            d.last_books = _close_books_and_save(partial=True)
+        except Exception as e:
+            print("arduino stop books:", e)
+    lamps.board_at = 0                       # tell the board at once
 
 
 @app.get("/api/agent/overview")

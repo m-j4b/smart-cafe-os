@@ -89,3 +89,50 @@ def test_lamps_api():
     assert lamp["state"] == "paged" and lamp["pattern"] == "blink"
     assert c.post("/api/lamps/test", json={"table": "T2", "state": "disco"}).status_code == 400
     assert c.get("/api/tables").json()[0]["led"]["hex"].startswith("#")
+
+
+def test_board_v2_stats_report_and_buttons(monkeypatch):
+    """Board v2: open/closed + LCD numbers go to the board; its START/STOP presses come back."""
+    lines, rx = [], [b""]
+
+    class FakeSerial:
+        def __init__(self, port, baud, timeout=None):
+            pass
+
+        def readline(self):
+            return b"CAFE_LAMPS v2 N=12 LCD\r\n"
+
+        def write(self, b):
+            lines.append(b.decode().strip())
+
+        @property
+        def in_waiting(self):
+            return len(rx[0])
+
+        def read(self, n):
+            out, rx[0] = rx[0][:n], rx[0][n:]
+            return out
+
+    class Day:
+        running, stats, started_real, last_books = True, {"guests": 7, "orders": 4}, "", None
+
+        def status(self):
+            return {"clock": "09:30"}
+
+    monkeypatch.setitem(sys.modules, "serial", types.SimpleNamespace(Serial=FakeSerial))
+    monkeypatch.setenv("CAFE_ARDUINO_PORT", "COM9")
+    monkeypatch.setattr(L.time, "sleep", lambda s: None)
+    day = Day()
+    lp = L.Lamps(FakeData([T("T1")]), FakeDesk([]), day)
+    lp.tick()
+    assert "O,1" in lines and any(l.startswith("S,09:30,") for l in lines)
+    rx[0] = b"B,START\r\nB,ST"
+    lp.tick()
+    rx[0] += b"OP\n"
+    lp.tick()
+    assert lp.arduino.pop_buttons() == ["START", "STOP"]
+    day.running, day.last_books = False, {"revenue_jod": 120.5, "net_profit_jod": 33.2, "guests": 40, "orders": 25}
+    lines.clear()
+    lp.board_at = 0
+    lp.tick()
+    assert "O,0" in lines and "R,120.50,33.20,40,25" in lines

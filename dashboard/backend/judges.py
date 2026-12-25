@@ -239,6 +239,8 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
     async def ensure_open(origin):
         """The café is never 'closed' on one screen and serving on another: any guest activity (Unity, the guest
         menu) while no day runs opens today's day, and Unity (if connected) joins it."""
+        if os.getenv("CAFE_AUTO_OPEN", "0") != "1":     # the day starts only from the dashboard / Arduino START
+            return
         async with open_lock:
             if not day.running and not router.skip.get("running"):
                 await day_action("start", day.speed if day.speed in SPEEDS else 1, day.use_agent, f"activity:{origin}")
