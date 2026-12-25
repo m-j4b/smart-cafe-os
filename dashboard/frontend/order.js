@@ -742,5 +742,14 @@
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeSheet(); if (!$("alert").hidden) $("a-ok").click(); } });
   document.addEventListener("visibilitychange", () => { if (!document.hidden && current) poll(); });
 
+  // bridge for the audio menu (audiomenu.js): read the menu and drive the cart without touching the page's code
+  window.CafeMenu = {
+    items: () => menu, qty: itemQty, name: (code) => { const m = menu.find((x) => x.item_code === code); return m ? (m.name_ar || m.name_en) : code; },
+    allergen: arAllergen, customisable: (code) => groupsOf(code).length > 0,
+    add: (code) => changeQty(code, 1), remove: (code) => changeQty(code, -1),
+    cart: () => [...cart.values()], totals: cartTotals, review: openSheet,
+    confirm: async () => { await confirmOrder(); return !!current && !cart.size; },
+  };
+
   boot();
 }

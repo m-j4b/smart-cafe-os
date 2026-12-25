@@ -21,6 +21,19 @@ window.CamView = (() => {
     : n.startsWith("staff_") ? "#f5c542" : n === "hairnet" ? "#3ddc84" : n === "gloves" ? "#4ea3ff"
     : n === "customer_child" ? "#ff9ad5" : n === "customer_elderly" ? "#c39bff" : n === "customer_wheelchair" ? "#00e0ff"
     : n === "customer_blind" ? "#ffffff" : n.startsWith("customer_") || n === "person" ? "#36cfc9" : "#9aa7c7";
+  // One checkbox per kind of box. Staff sub-kinds: performance = the counter tag above a staff member,
+  // gloves = gloves / bare hand, uniform = hairnet / no uniform / violator.
+  const CATS = [
+    { key: "tables", ar: "🍽️ الطاولات" }, { key: "chairs", ar: "🪑 الكراسي" }, { key: "customers", ar: "👥 الزبائن" },
+    { key: "staff", ar: "👔 الموظفين" }, { key: "perf", ar: "📊 الأداء", sub: true }, { key: "gloves", ar: "🧤 القفازات", sub: true },
+    { key: "uniform", ar: "🧑‍🍳 اليونيفورم", sub: true }, { key: "other", ar: "📦 أخرى" },
+  ];
+  const catOf = (n) => n === "gloves" || n === "bare_hand" ? "gloves"
+    : n === "hairnet" || n === "staff_no_uniform" || n === "staff_violator" ? "uniform"
+    : n.startsWith("staff_") ? "staff" : n.startsWith("customer_") || n === "person" ? "customers"
+    : n.includes("table") ? "tables" : n === "chair" ? "chairs" : "other";
+  const CAT_KEY = "cv-box-cats";
+  const loadCats = () => { try { return { ...Object.fromEntries(CATS.map((c) => [c.key, true])), ...JSON.parse(localStorage.getItem(CAT_KEY) || "{}") }; } catch { return Object.fromEntries(CATS.map((c) => [c.key, true])); } };
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
   let css = false;
@@ -46,6 +59,11 @@ window.CamView = (() => {
 .cv-counts{display:flex;flex-wrap:wrap;gap:6px}
 .cv-counts span{border-radius:999px;padding:2px 9px;font-size:12px;font-weight:700;color:#111}
 .cv-meta label{display:inline-flex;gap:5px;align-items:center;cursor:pointer}
+.cv-cats{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:12.5px;align-items:center}
+.cv-cats label{display:inline-flex;gap:4px;align-items:center;cursor:pointer;border:1px solid rgba(127,127,127,.35);border-radius:999px;padding:2px 9px}
+.cv-cats label.sub{border-style:dashed}
+.cv-cats label.off{opacity:.45}
+.cv-cats button{border:1px solid rgba(127,127,127,.35);background:transparent;color:inherit;border-radius:999px;padding:2px 9px;font:inherit;cursor:pointer}
 .cv-all{border-top:1px dashed rgba(127,127,127,.35);padding-top:8px;display:grid;gap:6px;font-size:12.5px}
 .cv-all b{font-weight:800}
 .cv-chips{display:flex;flex-wrap:wrap;gap:5px}
@@ -54,7 +72,7 @@ window.CamView = (() => {
 .cv-chips span.occ{background:#b37feb33;border-color:#b37feb}
 .cv-chips span.dirty{background:#ff8c4233;border-color:#ff8c42}
 .cv-chips span.clean{background:#95de6433;border-color:#95de64}
-.cv-compact .cv-groups,.cv-compact .cv-sub,.cv-compact .cv-all,.cv-compact .cv-counts{display:none!important}`;
+.cv-compact .cv-groups,.cv-compact .cv-sub,.cv-compact .cv-cats,.cv-compact .cv-all,.cv-compact .cv-counts{display:none!important}`;
     document.head.appendChild(s);
   }
 
@@ -67,8 +85,10 @@ window.CamView = (() => {
       <div class="cv-stage"><canvas width="640" height="480"></canvas>
         <div class="cv-empty">${opts.empty || "بانتظار بث Unity على /ws/vision …<br><small>شغّل Unity واضغط Play</small>"}</div>
         <span class="cv-tag" hidden></span><span class="cv-live" hidden>LIVE</span></div>
-      <div class="cv-meta"><span class="cv-status">○ غير متصل</span><span class="cv-fps"></span><span class="cv-yolo"></span>
-        <label><input type="checkbox" class="cv-boxes" checked> مربعات YOLO</label></div>
+      <div class="cv-meta"><span class="cv-status">○ غير متصل</span><span class="cv-fps"></span><span class="cv-yolo"></span></div>
+      <div class="cv-cats" role="group" aria-label="مربعات YOLO"><b>مربعات YOLO:</b>${CATS.map((c) =>
+        `<label class="${c.sub ? "sub" : ""}" data-cat="${c.key}"><input type="checkbox" data-cat="${c.key}"> ${c.ar}</label>`).join("")}
+        <button type="button" class="cv-cats-all">الكل</button><button type="button" class="cv-cats-none">ولا شي</button></div>
       <div class="cv-counts"></div>
       <div class="cv-all" hidden><div><b>🔎 YOLO على كل الكاميرات</b> <span class="cv-all-n"></span></div>
         <div class="cv-chips cv-cams"></div>
@@ -99,7 +119,19 @@ window.CamView = (() => {
         pick(cur >= 0 ? grp.aliases[(cur + 1) % grp.aliases.length] : grp.aliases[0]);   // press again = next camera in the group
       }
     });
-    $(".cv-boxes").addEventListener("change", draw);
+    const cats = loadCats();
+    function syncCats() {
+      el.querySelectorAll(".cv-cats input[data-cat]").forEach((i) => { i.checked = !!cats[i.dataset.cat]; });
+      el.querySelectorAll(".cv-cats label[data-cat]").forEach((l) => {     // staff sub-boxes ride on the staff box for the counter only
+        l.classList.toggle("off", l.dataset.cat === "perf" && !cats.staff);
+      });
+      try { localStorage.setItem(CAT_KEY, JSON.stringify(cats)); } catch { /* private mode */ }
+      draw();
+    }
+    $(".cv-cats").addEventListener("change", (e) => { const k = e.target.dataset.cat; if (k) { cats[k] = e.target.checked; syncCats(); } });
+    $(".cv-cats-all").addEventListener("click", () => { CATS.forEach((c) => { cats[c.key] = true; }); syncCats(); });
+    $(".cv-cats-none").addEventListener("click", () => { CATS.forEach((c) => { cats[c.key] = false; }); syncCats(); });
+    syncCats();
 
     function draw() {
       if (!S.bmp) return;
@@ -107,17 +139,18 @@ window.CamView = (() => {
       const d = S.det;
       if (opts.compact || opts.boxes === false) return;   // YOLO boxes live only in the cameras tab, never in the trial / POV
       if (S.cctv === false || /pov|journey|first.?person|player/i.test(`${S.alias || ""} ${S.camera || ""}`)) return;   // the guest's eyes: never boxes
-      if (!$(".cv-boxes").checked || !d || performance.now() - S.detAt > 1500) return;
+      if (!d || performance.now() - S.detAt > 1500) return;
       const W = canvas.width, H = canvas.height;
       ctx.lineWidth = 2; ctx.font = "bold 13px sans-serif"; ctx.textBaseline = "top";
       for (const b of d.boxes || []) {
+        if (!cats[catOf(b.name)]) continue;
         const [x0, y0, x1, y1] = b.bbox, c = color(b.name);
         ctx.strokeStyle = c; ctx.strokeRect(x0 * W, y0 * H, (x1 - x0) * W, (y1 - y0) * H);
         const label = `${b.ar || b.name}`, tw = ctx.measureText(label).width + 8;
         const ly = y0 * H > 16 ? y0 * H - 16 : y0 * H;
         ctx.fillStyle = c; ctx.fillRect(x0 * W, ly, tw, 16);
         ctx.fillStyle = "#111"; ctx.fillText(label, x0 * W + 4, ly + 2);
-        if (b.tag) {                       // the staff member's counter, from the cameras, right above them
+        if (b.tag && cats.perf) {                       // the staff member's counter, from the cameras, right above them
           ctx.font = "bold 15px sans-serif";
           const tt = b.tag, w2 = ctx.measureText(tt).width + 12, cx = ((x0 + x1) / 2) * W - w2 / 2;
           const ty = Math.max(0, ly - 24);
