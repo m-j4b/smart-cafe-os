@@ -718,7 +718,7 @@ async def _watch_loop_ref():
             data.close_floor()
         except Exception as e:
             print("close_floor skipped:", e)
-    if os.getenv("CAFE_ALWAYS_ON", "0") == "1":      # off: the day starts only from the dashboard or the Arduino START button
+    if os.getenv("CAFE_ALWAYS_ON", "1") == "1":      # the café opens and closes every day by itself (like the game)
         asyncio.ensure_future(_always_on())
 
 
@@ -731,12 +731,12 @@ async def _always_on():
     while True:
         try:
             d = judges_router.day
-            if d.running or judges_router.skip.get("running"):
-                closed_at = None
+            if d.running or judges_router.skip.get("running") or getattr(judges_router, "hold", False):
+                closed_at = None                       # running, skipping days, or closed by hand: wait
             else:
                 closed_at = closed_at or asyncio.get_running_loop().time()
                 if asyncio.get_running_loop().time() - closed_at >= (0 if d.status_ == "idle" else gap):
-                    await judges_router.ensure_open("always_on")
+                    await judges_router.ensure_open("always_on", force=True)
                     closed_at = None
         except Exception as e:
             print("always_on:", e)

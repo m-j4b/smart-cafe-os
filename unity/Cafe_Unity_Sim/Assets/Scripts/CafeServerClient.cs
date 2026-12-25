@@ -62,6 +62,12 @@ public class CafeServerClient : MonoBehaviour
         if (WebSock.Browser) serverIp = WebSock.BrowserServer(onlineUrl);   // بالمتصفح: أونلاين تلقائياً
         // مهم: لما تضغط عالداشبورد بالمتصفح، يونيتي بيضل شغّال (قبل كان بيوقف فبينقطع الاتصال "The operation was canceled" وبتضيع أحداث الطاولات)
         Application.runInBackground = true;
+#if UNITY_WEBGL && !UNITY_EDITOR
+        // بالمتصفح: لما يكون في targetFrameRate، يونيتي بيمشي على setTimeout بدل requestAnimationFrame.
+        // requestAnimationFrame بيوقف كليًا لما النافذة تتصغّر أو التاب يروح للخلفية، فالكافيه كان بيوقف.
+        // مع نافذة run_cafe_world.bat (كروم بدون تبطيء الخلفية) اللعبة بتضل شغّالة حتى لو مصغّرة.
+        Application.targetFrameRate = 30;
+#endif
     }
 
     void Start()

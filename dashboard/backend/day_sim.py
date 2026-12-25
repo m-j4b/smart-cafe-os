@@ -14,6 +14,7 @@ guest orders when the panel's agent switch is on and API keys exist.
 Emergency scenarios can be started at any time; the day keeps running and reacts to what they change.
 """
 import asyncio
+import os
 import math
 import random
 from datetime import datetime
@@ -126,15 +127,33 @@ class DayEngine:
 
     def sim_min_per_s(self):
         """Café minutes per real second right now (mode x speed x trial slow-down): Unity uses it as is."""
-        return round(base_rate(self.mode) * self.speed * (JOURNEY_RATE if self.journey_live else 1), 3)
+        return round(self.base() * self.speed * (JOURNEY_RATE if self.journey_live else 1), 3)
 
     def status(self):
         span = CLOSE_MIN - OPEN_MIN
         return {"type": "day_status", "status": self.status_, "clock": hhmm(self.clock), "mode": self.mode,
                 "speed": self.speed, "speeds": SPEEDS, "sim_minutes_per_second": self.sim_min_per_s(), "sim_min_per_s": self.sim_min_per_s(), "journey_live": bool(self.journey_live), "progress": round(100 * (self.clock - OPEN_MIN) / span, 1),
-                "command_id": self.cmd_id, "parties": len(self.parties), "stats": dict(self.stats),
+                "command_id": self.cmd_id, "parties": len(self.parties), "stats": dict(self.stats), "world": self.world(),
                 "open": hhmm(OPEN_MIN), "close": hhmm(CLOSE_MIN), "ts": datetime.now().isoformat(timespec="seconds"),
                 **self.day_info(with_curve=False)}
+
+    def invents(self):
+        """Does the server make up its own guests? Only for "skip days" (turbo) or when asked (CAFE_SERVER_GUESTS=1).
+        Otherwise Unity is the café: no Unity = an open café with nobody in it, never invented guests."""
+        return self.mode == "demo" and (self.turbo or os.getenv("CAFE_SERVER_GUESTS", "0") == "1")
+
+    def base(self):
+        """Café minutes per real second at x1. Waiting for Unity runs at Unity's pace, so the 3D café joins
+        at the same time of day without a jump."""
+        return base_rate("unity" if self.world() in ("unity", "waiting") else "demo")
+
+    def world(self):
+        """Where the guests come from, for the screens: unity | fast (skip days) | server | waiting (no Unity)."""
+        if self.mode == "unity":
+            return "unity"
+        if self.turbo:
+            return "fast"
+        return "server" if self.invents() else "waiting"
 
     def day_info(self, with_curve=True):
         d = self.today
@@ -256,7 +275,7 @@ class DayEngine:
                 if self.status_ != "running":
                     continue
                 rate = self.speed * (JOURNEY_RATE if self.journey_live else 1)
-                step = 15 if self.turbo else TICK_S * base_rate(self.mode) * rate   # turbo: "skip days" runs the whole day
+                step = 15 if self.turbo else TICK_S * self.base() * rate   # turbo: "skip days" runs the whole day
                 target = min(self.clock + step, CLOSE_MIN)
                 minute = int(self.clock)
                 while minute < int(target):
@@ -332,7 +351,7 @@ class DayEngine:
                 r["arrived_min"] = m
                 persona = {"id": "booking", "name_ar": f"حجز {r['id']}", "guests": r["guests"], "needs": r["needs"], "allergies": []}
                 if self.mode == "demo":
-                    if self.seat_party(r["table"], persona):
+                    if self.invents() and self.seat_party(r["table"], persona):
                         r["status"] = "seated"
                         self.host.stats["seated_booked"] += 1
                 else:
@@ -377,8 +396,9 @@ class DayEngine:
         self.timers = [t for t in self.timers if t[0] > m]
         for _, fn, args in sorted(due, key=lambda t: t[0]):
             await fn(*args)
-        if self.mode == "demo":
+        if self.invents():
             await self._maybe_arrive(m)
+        if self.mode == "demo":
             await self._party_lifecycle(m)
         await self._host_world(m)
         await self._manage(m)
@@ -529,13 +549,15 @@ class DayEngine:
                               "📷 حالة الطاولات من الكاميرات (YOLO) مش من المحاكاة",
                               "🧹 الطاولات رجعت فاضية لأن مشهد Unity بيبدأ فاضي"], "ok", "day", ("all",))
             return
-        await self.react(self.cmd_id, "day_started", None, f"☀️ بدأ يوم طبيعي ({'Unity' if self.mode == 'unity' else 'وضع التجربة'})",
+        where = {"unity": "Unity", "fast": "تخطي سريع", "server": "زباين من الخادم"}.get(self.world(), "بانتظار Unity")
+        await self.react(self.cmd_id, "day_started", None, f"☀️ فتح الكافيه ({where})",
                          [f"📅 {WEEKDAYS_AR[self.today.weekday()]} {self.today.isoformat()} · 🕖 الافتتاح {hhmm(OPEN_MIN)} والإغلاق {hhmm(CLOSE_MIN)} · السرعة ×{self.speed}",
                           "🧹 الوكيل جهّز الصالة: كل الطاولات نظيفة وفاضية",
                           "📷 كاميرات الرؤية ترصد الباب والطاولات طوال اليوم"], "ok", "day", ("all",))
         await self._open_stock()
         self.later(20, self._morning_check)
-        self._plan_bookings()
+        if self.world() != "waiting":            # no Unity and no invented guests: no invented phone bookings either
+            self._plan_bookings()
 
     async def _close_cafe(self):
         for table in list(self.parties):

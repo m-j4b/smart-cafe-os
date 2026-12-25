@@ -308,6 +308,11 @@ class YoloWorker:
                 return True
             self.error = "YOLO off: pip install ultralytics (or onnxruntime + data/models/*.onnx)"
             return False
+        try:                       # torch takes every CPU core by default and starves the 3D café on the same PC
+            import torch
+            torch.set_num_threads(max(1, int(os.getenv("CAFE_YOLO_THREADS", "2"))))
+        except Exception:
+            pass
         errs = []
         for slot, path in find_models():
             try:

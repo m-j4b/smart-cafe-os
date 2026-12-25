@@ -22,7 +22,7 @@ function setStatus(s) {
   if (!s) { el.dataset.mode = "off"; el.lastElementChild.textContent = "الاتصال المباشر مقطوع… إعادة المحاولة"; return; }
   el.dataset.mode = s.unity_connected ? "unity" : "demo";
   el.lastElementChild.textContent = s.unity_connected
-    ? `Unity متصل (${s.unity_clients})` : "وضع التجربة: Unity غير متصل، الخادم يحاكي الأحداث";
+    ? `Unity متصل (${s.unity_clients})` : "Unity غير متصل: الكافيه بيستنى Unity (ما في زباين مخترعة)";
 }
 
 // ---------------- pickers ----------------
@@ -73,7 +73,11 @@ function addFeed(html, cls) {
 
 function reactionHtml(r) {
   const src = { unity: '<span class="tag unity">Unity</span>', agent: `<span class="tag agent">الوكيل${r.clock ? " · " + esc(r.clock) : ""}</span>`,
-                day: '<span class="tag day">اليوم</span>', guest: '<span class="tag unity">📱 زبون</span>' }[r.source] || '<span class="tag demo">Demo</span>';
+                day: '<span class="tag day">اليوم</span>', guest: '<span class="tag unity">📱 زبون</span>',
+                camera: '<span class="tag unity">📷 الكاميرا</span>', host: '<span class="tag day">🛎️ الاستقبال</span>',
+                staff: '<span class="tag day">👥 الموظفين</span>', supplier: '<span class="tag day">🚚 المورّد</span>',
+                judge: '<span class="tag demo">🎬 سيناريو</span>' }[r.source] || (r.source === "demo"
+                ? '<span class="tag demo">🧪 تجربة</span>' : `<span class="tag day">${esc(r.source || "")}</span>`);
   return `<header><b>${esc(r.title_ar)}${src}</b><time>${esc(hhmmss(r.ts))}</time></header>
     <ul>${(r.lines || []).map((l) => `<li dir="auto">${esc(l)}</li>`).join("")}</ul>`;
 }
@@ -116,7 +120,7 @@ function setDay(d) {
   S.day = d;
   const on = ["running", "paused"].includes(d.status);
   $("day-clock").textContent = d.clock;
-  $("day-state").textContent = `${DAY_STATE_AR[d.status] || d.status}${on ? ` · ${d.mode === "unity" ? "Unity" : "وضع التجربة"} · ×${d.speed}` : ""}`;
+  $("day-state").textContent = `${DAY_STATE_AR[d.status] || d.status}${on ? ` · ${({ unity: "Unity", fast: "تخطي سريع", server: "زباين الخادم" })[d.world] || "بانتظار Unity"} · ×${d.speed}` : ""}`;
   $("day-bar").style.width = `${Math.max(0, Math.min(100, d.progress || 0))}%`;
   $("day-start").textContent = on ? "↺ إعادة اليوم من الافتتاح" : "▶ بدء يوم طبيعي";
   $("day-pause").disabled = !on;
@@ -136,7 +140,7 @@ async function dayAction(action) {
   try {
     const r = await Api.day({ action, speed, use_agent: $("use-agent").checked });
     setDay(r.day);
-    if (action === "start") toast(r.mode === "unity" ? "أُرسل «بدء يوم طبيعي» إلى Unity" : "بدأ يوم طبيعي بوضع التجربة");
+    if (action === "start") toast(r.mode === "unity" ? "أُرسل «بدء يوم طبيعي» إلى Unity" : "فتح الكافيه: بانتظار Unity");
   } catch (e) { toast(e.message, true); }
 }
 $("day-start").addEventListener("click", () => dayAction("start"));

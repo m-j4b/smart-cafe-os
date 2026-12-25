@@ -71,7 +71,7 @@ window.LiveOps = (() => {
       let k; try { k = await api("/api/live/kpis"); } catch { return; }
       const m = k.money, o = k.orders, g = k.guests, d = k.day || {};
       el.querySelector(".lo-day").innerHTML = d.status === "running" || d.status === "paused"
-        ? `📅 <b>${esc(d.weekday_ar || "")} ${esc(d.date || "")}</b> · 🕐 <b>${esc(d.clock)}</b> · ${d.status === "paused" ? "⏸ موقوف مؤقتاً" : "🟢 مفتوح"}`
+        ? `📅 <b>${esc(d.weekday_ar || "")} ${esc(d.date || "")}</b> · 🕐 <b>${esc(d.clock)}</b> · ${d.status === "paused" ? "⏸ موقوف مؤقتاً" : "🟢 مفتوح"}${d.world === "waiting" ? " · ⏳ بانتظار Unity: الزباين بيجوا من المحاكاة ثلاثية الأبعاد" : d.world === "fast" ? " · ⏩ تخطي سريع" : ""}`
         : "⏹ الكافيه مسكّر حالياً: افتح يوم جديد من زر «▶️ ابدأ اليوم» فوق";
       const tiles = [
         ["orders", "🧾 الطلبات اليوم", o.today, `بالمطبخ ${o.in_kitchen} · جاهز ${o.ready} · سُلّم ${o.delivered}`],

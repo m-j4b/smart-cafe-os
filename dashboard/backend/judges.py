@@ -236,10 +236,12 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
                 "water_served", "waitlist_join", "occupancy"}
     open_lock = asyncio.Lock()
 
-    async def ensure_open(origin):
+    router.hold = False          # the manager closed the day by hand: no automatic reopening until they open it
+
+    async def ensure_open(origin, force=False):
         """The café is never 'closed' on one screen and serving on another: any guest activity (Unity, the guest
         menu) while no day runs opens today's day, and Unity (if connected) joins it."""
-        if os.getenv("CAFE_AUTO_OPEN", "0") != "1":     # the day starts only from the dashboard / Arduino START
+        if not force and (router.hold or os.getenv("CAFE_AUTO_OPEN", "1") != "1"):
             return
         async with open_lock:
             if not day.running and not router.skip.get("running"):
@@ -545,7 +547,8 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
         if hub.pending.pop(cmd["id"], None) and day.cmd_id == cmd["id"] and day.mode == "unity":
             day.switch_to_demo()
             await hub.to_dash({"type": "notice", "command_id": cmd["id"], "kind": "warn", "ts": _now(),
-                               "text_ar": "Unity لم يرد على «بدء يوم طبيعي»، فالخادم يحاكي اليوم بوضع التجربة"})
+                               "text_ar": "Unity ما رد على فتح اليوم: الكافيه مفتوح بانتظار Unity" if not day.invents()
+                               else "Unity لم يرد على «بدء يوم طبيعي»، فالخادم يحاكي اليوم بزباين من عنده"})
             await day.push(force=True)
 
     async def day_action(action, speed=None, use_agent=False, origin="dashboard", clock=None, fresh=True, force_demo=False):
@@ -556,6 +559,8 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
             # never throw away the day's guests, orders and sales
             clock, fresh, speed, use_agent = day.clock, False, day.speed, day.use_agent
         if action == "start":
+            if not origin.startswith("activity"):
+                router.hold = False                      # opened by hand (or Unity Play): the daily cycle runs again
             mode = "unity" if hub.unity and not force_demo else "demo"
             speed = speed if speed in SPEEDS else 2
             open_at = hhmm(clock) if clock is not None else "07:00"
@@ -585,6 +590,8 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
         else:
             was_running = day.running
             await {"pause": day.pause, "resume": day.resume, "stop": day.stop}[action]()
+            if action == "stop" and origin in ("dashboard", "arduino", "voice"):
+                router.hold = True                       # closed by hand: stays closed until opened by hand
             if action == "stop" and was_running:
                 # closing the day early (dashboard or the board's STOP) still books it: the reports keep today's sales
                 if getattr(day, "close_books", None):
@@ -1011,10 +1018,11 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
             hub.seen.pop(ws, None)
             safe_log("UNITY_DISCONNECTED", clients=len(hub.unity))
             await hub.to_dash(hub.status())
-            if not hub.unity and day.running and day.mode == "unity":     # keep the day going without Unity
+            if not hub.unity and day.running and day.mode == "unity":     # keep the clock going without Unity
                 day.switch_to_demo()
                 await hub.to_dash({"type": "notice", "command_id": day.cmd_id, "kind": "warn", "ts": _now(),
-                                   "text_ar": "انقطع Unity أثناء اليوم: الخادم يكمل اليوم بوضع التجربة"})
+                                   "text_ar": "انقطع Unity: الكافيه مفتوح والساعة ماشية، والزباين بيرجعوا لما يرجع Unity"
+                                   if not day.invents() else "انقطع Unity أثناء اليوم: الخادم يكمل اليوم بزباين من عنده"})
                 await day.push(force=True)
 
     @router.websocket("/ws/dashboard")

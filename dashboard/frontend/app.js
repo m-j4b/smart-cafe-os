@@ -719,10 +719,14 @@ Live.on((m) => {
   }
   else if (m.type === "scenario_started") toast(`${m.icon || "🎬"} Scenario: ${m.title_ar}${m.command.table ? " · " + m.command.table : ""} (${m.mode})`);
   else if (m.type === "reaction") {
-    toast(`${m.source === "unity" ? "Unity" : m.source === "guest" ? "📱 زبون" : "Demo"} · ${m.title_ar}`, m.kind === "error");
+    toast(`${SOURCE_AR[m.source] || "🎮 Unity"} · ${m.title_ar}`, m.kind === "error");
     flashTable(m.table);
   }
 });
+
+// where an event came from (never "Demo" for a real camera / agent / Unity event)
+const SOURCE_AR = { unity: "🎮 Unity", guest: "📱 زبون", agent: "🤖 الوكيل", camera: "📷 الكاميرا", day: "☀️ اليوم", host: "🛎️ الاستقبال",
+  staff: "👥 الموظفين", judge: "🎬 سيناريو", supplier: "🚚 المورّد", door: "🚪 الباب", demo: "🧪 تجربة" };
 
 // ---------------- start ----------------
 Api.health().then((h) => ($("source-pill").textContent = `source: ${h.source}`)).catch(() =>

@@ -19,6 +19,8 @@ shutil.copytree(Path(__file__).resolve().parents[1], tmp,
 (tmp / "data" / "loyalty.json").write_text(json.dumps({"0790000000": {"name": "x", "points": 5}}), encoding="utf-8")
 for var in ("NFC_DEMO", "STAFF_KEY", "NFC_PRESENCE_CHECK", "GOOGLE_REVIEW_URL", "LOYALTY_PATH", "PUBLIC_BASE_URL"):
     os.environ.pop(var, None)
+os.environ["CAFE_ALWAYS_ON"] = "0"            # the day opening by itself mid-test would reset the table sessions
+os.environ["CAFE_SERVER_GUESTS"] = "1"        # no Unity here: the server plays the guests
 sys.path.insert(0, str(tmp))
 
 from fastapi.testclient import TestClient  # noqa: E402
