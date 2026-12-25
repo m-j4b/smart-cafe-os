@@ -292,14 +292,14 @@
   <script src="/static/api.js?v=10"></script>
   <script src="/static/live.js?v=6"></script>
   <script src="/static/floormap.js?v=4"></script>
-  <script src="/static/camview.js?v=12"></script>
+  <script src="/static/camview.js?v=13"></script>
   <script src="/static/app.js?v=17"></script>
   <script>CamView.mount(document.getElementById("camview"));</script>
   <script src="/static/agentconsole.js?v=4"></script>
   <script>AgentConsole.mount(document.getElementById("agentconsole"));</script>
   <script src="/static/voice.js?v=1"></script>
   <script>Voice.mount(document.getElementById("voice"));</script>
-  <script src="/static/ops.js?v=8"></script>
+  <script src="/static/ops.js?v=9"></script>
   <script src="/static/journey.js?v=6"></script>
   <script src="/static/lamps.js?v=4"></script>
   <script>TableLamps.mount(document.getElementById("lamps"));</script>
@@ -317,12 +317,27 @@
   (() => {
     const post = (u, b) => fetch(u, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) }).then((r) => r.json());
     const day = document.getElementById("hdr-day"), skip = document.getElementById("hdr-skip");
+    let dayOn = false;                       // the same button opens the day and closes it (never restarts a running day)
+    function dayLabel() {
+      day.textContent = dayOn ? "⏹ سكّر اليوم" : "▶️ ابدأ اليوم";
+      day.title = dayOn ? "يسكّر اليوم الحالي ويحفظ حساباته بالتقارير" : "يبدأ يوم عمل جديد بالكافيه (السيرفر و Unity مع بعض)";
+      day.classList.toggle("approve", !dayOn); day.classList.toggle("reject", dayOn);
+    }
+    async function dayPoll() {
+      try { const k = await fetch("/api/live/kpis").then((r) => r.json()); dayOn = ["running", "paused"].includes((k.day || {}).status); }
+      catch { return; }
+      if (!day.disabled) dayLabel();
+    }
     day.onclick = async () => {
+      if (dayOn && !confirm("نسكّر اليوم هلأ؟ حسابات اليوم لحد هلأ بتنحفظ بالتقارير.")) return;
       day.disabled = true;
-      try { const r = await post("/api/judges/day", { action: "start", speed: 1 }); day.textContent = r.ok ? "✓ بدأ اليوم" : "⚠️ " + (r.detail || ""); }
-      catch { day.textContent = "⚠️ ما زبط"; }
-      setTimeout(() => { day.disabled = false; day.textContent = "▶️ ابدأ اليوم"; }, 3000);
+      try {
+        const r = await post("/api/judges/day", { action: dayOn ? "stop" : "start", speed: 1 });
+        day.textContent = r.ok ? (dayOn ? "✓ تسكّر اليوم" : "✓ بدأ اليوم") : "⚠️ " + (r.detail || "");
+      } catch { day.textContent = "⚠️ ما زبط"; }
+      setTimeout(async () => { day.disabled = false; await dayPoll(); dayLabel(); }, 2500);
     };
+    dayPoll(); setInterval(dayPoll, 3000);
     skip.onclick = async () => {
       if (!confirm("الوكيل بيشغّل الكافيه 10 أيام عمل كاملة بسرعة (حوالي دقيقة) وبيحفظها بالتقارير. نبدأ؟")) return;
       skip.disabled = true;
@@ -336,6 +351,6 @@
     };
   })();
   </script>
-  <script src="/static/simdock.js?v=1"></script>
+  <script src="/static/simdock.js?v=2"></script>
 </body>
 </html>

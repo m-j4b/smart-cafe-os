@@ -38,6 +38,7 @@ def base_rate(mode):
     return UNITY_SIM_MIN_PER_S if mode == "unity" else BASE_SIM_MIN_PER_S
 TICK_S = 0.5
 SPEEDS = [1, 2, 5, 10, 20]
+REVISIT_MIN = 20            # a table seen busy again this soon after "empty" = the same guests
 RISKY_ACTIONS = {"clean_spill", "notify_manager", "assist_door", "purchase_order"}
 DEMO_MANAGER_APPROVES_AFTER = 15      # sim minutes a purchase-order draft waits before the simulated manager signs it
 # guest groups per hour come from footfall.arrival_curve (hour x day of week)
@@ -91,6 +92,7 @@ class DayEngine:
         self.use_agent = False
         self.started_real = None
         self.parties = {}           # table -> party
+        self._left_at = {}          # table -> café minute its last party left (camera flicker = same visit)
         self.orders = {}            # order_id -> {"seen", "approved", "start", "ready_at", "deliver_at", ...}
         self.stations = {"bar": [float(OPEN_MIN)], "kitchen": [float(OPEN_MIN)]}   # each worker: busy until (sim min)
         self.helpers = []           # (station, until_min): staff the agent moved to help a station
@@ -189,6 +191,7 @@ class DayEngine:
         self.speed = speed if speed in SPEEDS else 2
         self.started_real = carry["started_real"] if carry else datetime.now().isoformat(timespec="seconds")
         if fresh:
+            self._left_at = {}
             self.host.reset()
             self.calendar.open_day()           # a new day after a closed one = next date
             self.today = self.calendar.date
@@ -949,6 +952,12 @@ class DayEngine:
         if not self.running or not table:
             return
         fresh_party = table not in self.parties or not self.parties[table].get("counted")
+        if fresh_party and source in ("camera", "order") and \
+                self.clock - self._left_at.get(table, -1e9) < REVISIT_MIN:
+            # the camera lost the guests for a moment (or saw an order on a "free" table) and found them again:
+            # same visit, not new customers. Counting every flicker made the footfall log, the guest forecast
+            # and the stock orders (hundreds of water bottles) several times too big.
+            fresh_party = False
         if fresh_party:                          # a real customer now: this is what the footfall log counts
             self.record_footfall(int((persona or {}).get("guests") or 1), source,
                                  "wheelchair_accessible" in ((persona or {}).get("needs") or []))
@@ -980,6 +989,7 @@ class DayEngine:
 
     def on_left(self, table):
         if self.running:
+            self._left_at[table] = self.clock
             self.parties.pop(table, None)
             self.water_served.discard(table)
 

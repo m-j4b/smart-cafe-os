@@ -9,8 +9,6 @@ import json
 from collections import Counter
 from datetime import datetime
 
-import anthropic
-
 from .agent import MODEL, PRICES
 
 SOURCE_AR = {"qr": "جلسة NFC على الطاولة", "waiter": "النادل على الطاولة", "agent": "الوكيل الذكي", "cashier": "الكاشير", "unity": "النادل على الطاولة"}
@@ -20,20 +18,29 @@ def _minutes(a, b):
     return (datetime.fromisoformat(b) - datetime.fromisoformat(a)).total_seconds() / 60
 
 
-def build_report(data):
-    orders = [o for o in data.get_orders(include_done=True) if o.get("source") != "table_open"]   # water at seating is not an order
+def build_report(data, since=None, waits_min=None):
+    """since: the day's start (ISO time), so the report shows today only, like the books (ledger.py).
+    waits_min: the day's waits in café minutes (the simulation's clock, not wall-clock seconds)."""
+    every = [o for o in data.get_orders(include_done=True) if not since or (o.get("created_at") or "") >= since]
+    water = [o for o in every if o.get("source") == "table_open"]
+    orders = [o for o in every if o.get("source") != "table_open"]   # water at seating is not an order
     approvals = data.get_approvals()
+    if since:
+        approvals = [a for a in approvals if (a.get("created_at") or "") >= since]
     menu = data.get_menu()
 
     served = [o for o in orders if o["status"] == "approved"]
-    revenue = round(sum(o["total_jod"] for o in served), 2)
+    revenue = round(sum(o["total_jod"] for o in served + [w for w in water if w["status"] == "approved"]), 2)
     items = Counter()
     for o in served:
         for l in o["items"]:
             items[l["name_ar"] or l["name_en"]] += l["qty"]
 
-    waits = [_minutes(o["created_at"], o["prep_history"]["ready"])
-             for o in served if "ready" in o.get("prep_history", {})]
+    if waits_min:
+        waits = list(waits_min)
+    else:
+        waits = [_minutes(o["created_at"], o["prep_history"]["ready"])
+                 for o in served if "ready" in o.get("prep_history", {})]
     triggers = Counter(t["type"] for a in approvals for t in a["triggers"])
     allergen = [o for o in orders if any(t["type"] == "allergen" for t in o.get("flags") or [])]
 
@@ -49,6 +56,7 @@ def build_report(data):
         },
         "revenue_jod": revenue,
         "avg_ticket_jod": round(revenue / len(served), 2) if served else 0,
+        "date": None,
         "top_items": [{"name": n, "qty": q} for n, q in items.most_common(5)],
         "avg_minutes_to_ready": round(sum(waits) / len(waits), 1) if waits else None,
         "approvals": {
@@ -111,6 +119,7 @@ Rules:
 
 def summarize(report, use_ai=True):
     if use_ai:
+        import anthropic        # only here: importing it at the top made the server slow to start (see agent.py)
         try:
             client = anthropic.Anthropic()
             resp = client.messages.create(

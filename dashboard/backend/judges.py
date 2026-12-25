@@ -583,7 +583,15 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
                 raise HTTPException(400, f"speed must be one of {SPEEDS}")
             await day.set_speed(speed)
         else:
+            was_running = day.running
             await {"pause": day.pause, "resume": day.resume, "stop": day.stop}[action]()
+            if action == "stop" and was_running:
+                # closing the day early (dashboard or the board's STOP) still books it: the reports keep today's sales
+                if getattr(day, "close_books", None):
+                    try:
+                        day.last_books = day.close_books(partial=True)
+                    except Exception as e:
+                        print("stop books:", e)
         safe_log("JUDGE_DAY", action=action, speed=day.speed, command_id=day.cmd_id, origin=origin)
         if hub.unity:
             await hub.to_unity({"type": "command", "id": hub.next_id(),

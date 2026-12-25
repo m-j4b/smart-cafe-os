@@ -58,7 +58,8 @@ window.CamView = (() => {
 .cv-stage:-webkit-full-screen{max-height:none;width:100vw;height:100vh;aspect-ratio:auto;border-radius:0}
 .cv-stage.cv-full{position:fixed;inset:0;z-index:9999;max-height:none;width:100vw;height:100vh;aspect-ratio:auto;border-radius:0}
 .cv-empty[hidden],.cv-live[hidden]{display:none!important}
-.cv-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#9aa7c7;font-weight:600;text-align:center;padding:20px}
+.cv-start{margin:12px 0 6px;padding:10px 18px;border:0;border-radius:10px;background:#2f6bff;color:#fff;font:700 15px system-ui;cursor:pointer;pointer-events:auto}
+.cv-empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#9aa7c7;font-weight:600;text-align:center;padding:20px}
 .cv-tag{position:absolute;top:8px;left:8px;background:rgba(0,0,0,.6);color:#fff;border-radius:6px;padding:3px 8px;font:700 12px/1.2 monospace}
 .cv-live{position:absolute;top:8px;right:8px;background:#e5484d;color:#fff;border-radius:6px;padding:3px 8px;font:800 11px/1.2 sans-serif}
 .cv-meta{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12.5px;opacity:.85}
@@ -89,7 +90,7 @@ window.CamView = (() => {
         `<button type="button" data-g="${g.key}">${g.icon} ${g.ar}</button>`).join("")}</div>
       <div class="cv-sub"></div>
       <div class="cv-stage"><canvas width="640" height="480"></canvas>
-        <div class="cv-empty">${opts.empty || "بانتظار بث Unity على /ws/vision …<br><small>شغّل Unity واضغط Play</small>"}</div>
+        <div class="cv-empty">${opts.empty || "المحاكاة ثلاثية الأبعاد مش شغّالة، فما في بث كاميرات هلأ<br><button type=\"button\" class=\"cv-start\">▶ شغّل المحاكاة ثلاثية الأبعاد</button><br><small>أول تحميل بياخذ حوالي دقيقة · أو شغّل Unity واضغط Play</small>"}</div>
         <span class="cv-tag" hidden></span><span class="cv-live" hidden>LIVE</span>
         <button type="button" class="cv-fs" title="ملء الشاشة (Esc للخروج)">⛶ ملء الشاشة</button></div>
       <div class="cv-meta"><span class="cv-status">○ غير متصل</span><span class="cv-fps"></span><span class="cv-yolo"></span></div>
@@ -118,6 +119,7 @@ window.CamView = (() => {
     function pick(alias) { S.alias = alias; sub(); send({ type: "switch_camera", alias }); }
 
     el.addEventListener("click", (e) => {
+      if (e.target.closest(".cv-start")) { window.SimDock?.start(); e.target.textContent = "⏳ عم تحمّل المحاكاة…"; return; }
       const g = e.target.closest("[data-g]"), a = e.target.closest("[data-a]");
       if (a) return pick(a.dataset.a);
       if (g) {
@@ -229,7 +231,7 @@ window.CamView = (() => {
       const y = st.yolo || {};
       $(".cv-yolo").textContent = y.edge && S.edge ? `YOLO: بيشتغل بالمتصفح (السيرفر صغير) · ${y.fps || 0} fps`
         : y.error ? `YOLO: ${y.error}` : y.model ? `YOLO: ${y.model} · ${y.fps} fps` : "YOLO: بانتظار أول إطار";
-      if (!S.unity) { $(".cv-empty").hidden = false; $(".cv-live").hidden = true; }
+      if (!S.unity) blank();
     }
 
     function connect() {
@@ -260,8 +262,13 @@ window.CamView = (() => {
       };
       ws.onclose = () => { $(".cv-status").textContent = "○ الاتصال بالسيرفر انقطع، إعادة المحاولة…"; setTimeout(connect, 2000); };
     }
+    function blank() {     // no live stream: never leave an old frozen picture under the note
+      $(".cv-empty").hidden = false; $(".cv-live").hidden = true;
+      if (S.bmp) { if (S.bmp.close) S.bmp.close(); S.bmp = null; }
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = "#070b1c"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
     setInterval(() => {   // stream stopped -> show the waiting note again
-      if (S.lastFrame && performance.now() - S.lastFrame > 3000) { $(".cv-empty").hidden = false; $(".cv-live").hidden = true; }
+      if (S.lastFrame && performance.now() - S.lastFrame > 5000) blank();
     }, 1000);
     sub(); connect();
     if (!opts.compact && opts.boxes !== false) edge();

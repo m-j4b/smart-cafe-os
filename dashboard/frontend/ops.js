@@ -72,7 +72,7 @@ window.LiveOps = (() => {
       const m = k.money, o = k.orders, g = k.guests, d = k.day || {};
       el.querySelector(".lo-day").innerHTML = d.status === "running" || d.status === "paused"
         ? `📅 <b>${esc(d.weekday_ar || "")} ${esc(d.date || "")}</b> · 🕐 <b>${esc(d.clock)}</b> · ${d.status === "paused" ? "⏸ موقوف مؤقتاً" : "🟢 مفتوح"}`
-        : "⏹ الكافيه مسكّر حالياً: افتح يوم جديد من «🎮 جرّب بنفسك»";
+        : "⏹ الكافيه مسكّر حالياً: افتح يوم جديد من زر «▶️ ابدأ اليوم» فوق";
       const tiles = [
         ["orders", "🧾 الطلبات اليوم", o.today, `بالمطبخ ${o.in_kitchen} · جاهز ${o.ready} · سُلّم ${o.delivered}`],
         ["guests", "👥 الزبائن الآن", g.now, `اليوم ${g.today} · طاولات ${g.tables_busy}/${g.tables}`],

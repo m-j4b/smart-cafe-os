@@ -3,7 +3,8 @@ REM Smart Cafe OS dashboard - open it from a phone on the SAME Wi-Fi.
 REM Note: there is no login yet. Use only on your own/home Wi-Fi, never on public Wi-Fi.
 REM Uses uv (https://docs.astral.sh/uv/): it fetches Python and the packages in requirements.txt by itself.
 cd /d "%~dp0"
-where uv >nul 2>nul || goto :nouv
+netstat -ano | findstr /r /c:":8000 .*LISTENING" >nul && goto :already
+call _env.bat || goto :eof
 echo.
 echo ================================================================
 echo  On this PC:     http://127.0.0.1:8000   (judges: /judges)
@@ -12,8 +13,8 @@ for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "(Get-NetIPAdd
 echo  If Windows asks about the firewall, allow "Private networks" only.
 echo ================================================================
 echo.
-uv run --no-project --with-requirements requirements.txt python -m uvicorn backend.app:app --host 0.0.0.0 --port 8000
+.venv\Scripts\python.exe -m uvicorn backend.app:app --host 0.0.0.0 --port 8000
 goto :eof
-:nouv
-echo uv was not found. Install it with:  winget install astral-sh.uv   then open a new window and run this again.
+:already
+echo The server is already running in another window. Close that window first, then run this again.
 pause

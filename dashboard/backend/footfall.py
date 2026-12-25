@@ -158,7 +158,8 @@ class Footfall:
     # ---------------- analysis (the agent's statistics) ----------------
     def analyze(self, until: date | None = None, days: int = 28, today: date | None = None):
         """Average groups per weekday x hour over the last `days` days that have data (today excluded)."""
-        rows = [r for r in self.rows if (until is None or r["date"] <= until.isoformat())]
+        rows = [r for r in self.rows if (until is None or r["date"] <= until.isoformat())
+                and r.get("source") != "order"]     # old rows from a bug: an order on a "free" table logged new guests every tick
         if today is not None:
             rows = [r for r in rows if r["date"] != today.isoformat()]
         dates = sorted({r["date"] for r in rows})[-days:]

@@ -16,7 +16,7 @@ import json
 import os
 from pathlib import Path
 
-import anthropic
+# `anthropic` is imported only when the agent is really used: importing it took 10-40 s of the server's start.
 
 
 def _load_dotenv(path=Path(__file__).resolve().parents[1] / ".env"):
@@ -161,6 +161,7 @@ class OrderAgent:
     @property
     def client(self):
         if self._client is None:
+            import anthropic
             self._client = anthropic.Anthropic()
         return self._client
 
@@ -210,6 +211,7 @@ class OrderAgent:
         text = (text or "").strip()
         if not text:
             raise AgentError("Empty order text", 400)
+        import anthropic
         self._submitted = None
         system = [
             {"type": "text", "text": SYSTEM_RULES},

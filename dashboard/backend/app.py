@@ -533,14 +533,22 @@ def board():
 
 
 # ---------------- end-of-day report ----------------
+def _today_report():
+    """Today's report (or the last day's, while closed): the same orders the books count."""
+    d = judges_router.day
+    r = _call(build_report, data, getattr(d, "started_real", None) or None, (d.stats or {}).get("wait_min"))
+    r["date"] = d.today.isoformat() if getattr(d, "today", None) else None
+    return r
+
+
 @app.get("/api/report/daily")
 def report_daily():
-    return _call(build_report, data)
+    return _today_report()
 
 
 @app.post("/api/report/daily/summary")
 def report_summary(ai: bool = True):
-    report = _call(build_report, data)
+    report = _today_report()
     return {"report": report, "summary": summarize(report, use_ai=ai and _has_credentials())}
 
 
@@ -705,6 +713,11 @@ if hasattr(data, "eta_hook"):
 @app.on_event("startup")
 async def _watch_loop_ref():
     _loop_ref["loop"] = asyncio.get_running_loop()
+    if os.getenv("CAFE_CLOSED_START", "1") == "1" and not judges_router.day.running:
+        try:                                   # the server starts with the café closed: empty floor map, lamps off
+            data.close_floor()
+        except Exception as e:
+            print("close_floor skipped:", e)
     if os.getenv("CAFE_ALWAYS_ON", "0") == "1":      # off: the day starts only from the dashboard or the Arduino START button
         asyncio.ensure_future(_always_on())
 
@@ -728,11 +741,6 @@ async def _always_on():
         except Exception as e:
             print("always_on:", e)
         await asyncio.sleep(2)
-    if os.getenv("CAFE_CLOSED_START", "1") == "1" and not judges_router.day.running:
-        try:                                   # the server starts with the café closed: empty floor map, lamps off
-            data.close_floor()
-        except Exception as e:
-            print("close_floor skipped:", e)
 
 
 
@@ -1142,11 +1150,7 @@ async def _arduino_button(b):
         await judges_router.day_action("start", d.speed if d.speed in (1, 2, 5, 10, 20) else 2, d.use_agent, "arduino")
     elif b == "STOP" and d.running:
         judges_router.autopilot = False
-        await judges_router.day_action("stop", origin="arduino")
-        try:
-            d.last_books = _close_books_and_save(partial=True)
-        except Exception as e:
-            print("arduino stop books:", e)
+        await judges_router.day_action("stop", origin="arduino")          # books the day too (judges.day_action)
     lamps.board_at = 0                       # tell the board at once
 
 

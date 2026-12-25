@@ -1,0 +1,6 @@
+<!-- The WebGL build strips engine code that no script names directly. Colliders are added from code at
+     run time (Build Scene, guests, spills), so keep the physics module: without it the browser build logs
+     "Can't add component because class 'BoxCollider' doesn't exist" and clicks/collisions do nothing. -->
+<linker>
+  <assembly fullname="UnityEngine.PhysicsModule" preserve="all"/>
+</linker>

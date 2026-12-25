@@ -7,7 +7,7 @@
     if (!r.ok) return;
     const css = document.createElement("style");
     css.textContent = `
-      .sd{position:fixed;left:14px;bottom:14px;z-index:60;width:340px;height:226px;border-radius:14px;overflow:hidden;
+      .sd{position:fixed;left:86px;bottom:14px;z-index:60;width:340px;height:226px;border-radius:14px;overflow:hidden;
           box-shadow:0 10px 30px rgba(0,0,0,.45);background:#0b1020;border:1px solid rgba(255,255,255,.12);transition:all .25s}
       .sd.big{left:3vw;bottom:3vh;width:94vw;height:88vh}
       .sd.mini{width:190px;height:118px;opacity:.85}
