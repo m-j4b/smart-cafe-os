@@ -65,3 +65,8 @@ Thumbs.db
 .DS_Store
 # competition guide (not ours to publish)
 RoboCraft_*.pdf
+
+# ---- real data pulled from the Render server (never publish) ----
+dashboard/render_backup/
+dashboard/data_before_render*/
+dashboard/data_before_render*
