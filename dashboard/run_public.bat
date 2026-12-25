@@ -12,7 +12,7 @@ where cloudflared >nul 2>nul || (
   goto :eof
 )
 netstat -ano | findstr /r /c:"127.0.0.1:8000 .*LISTENING" /c:"0.0.0.0:8000 .*LISTENING" >nul && goto :tunnel
-call _env.bat || goto :eof
+call "%~dp0_env.bat" || goto :eof
 start "Smart Cafe server" cmd /k .venv\Scripts\python.exe -m uvicorn backend.app:app --host 127.0.0.1 --port 8000
 :tunnel
 echo.

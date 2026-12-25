@@ -4,7 +4,7 @@ REM Note: there is no login yet. Use only on your own/home Wi-Fi, never on publi
 REM Uses uv (https://docs.astral.sh/uv/): it fetches Python and the packages in requirements.txt by itself.
 cd /d "%~dp0"
 netstat -ano | findstr /r /c:":8000 .*LISTENING" >nul && goto :already
-call _env.bat || goto :eof
+call "%~dp0_env.bat" || goto :eof
 echo.
 echo ================================================================
 echo  On this PC:     http://127.0.0.1:8000   (judges: /judges)
