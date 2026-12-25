@@ -89,6 +89,8 @@ public partial class CafeSim : MonoBehaviour   // باقي الكلاس: CafeSim
         StartCoroutine(StateSyncLoop());
         StartCoroutine(RandomSpillLoop());                                              // انسكابات عشوائية عالأرض (الوكيل بيقرر مين يمسح)                                                // حالة كل الطاولات للخادم (unity_state)
         if (net) net.OnConnected += () => SendUnityState("connected");
+        if (WebSock.Browser) autoStartDayOnPlay = false;      // بالمتصفح: اليوم بيبدأ من الداشبورد بس
+        StartCoroutine(ServerSyncLoop());
     }
 
     // كل موظف إله زي ثابت = هويته للكاميرا (مش وجهه): لون القميص + القبعة/الهيرنيت + لون شريطة الذراع + رقم الظهر
@@ -200,7 +202,16 @@ public partial class CafeSim : MonoBehaviour   // باقي الكلاس: CafeSim
         SmartWatch.Attach(s, model);
     }
 
-    IEnumerator ScViolation(string id, string kind)
+    // الداشبورد: {staff_id: K1|K2|H1|H2, violation: no_hairnet|no_gloves|no_uniform}. الموجود: K1 بلا شبكة، K2 بلا كفوف، H1 بلا كفوف، H2 بلا زي
+    static string ViolationKey(string sid, string v)
+    {
+        if (v == "no_gloves" && sid == "K2") return "no_gloves_kitchen";
+        if (!string.IsNullOrEmpty(v) && Violations.ContainsKey(v) && (string.IsNullOrEmpty(sid) || Violations[v].staffId == sid)) return v;
+        if (!string.IsNullOrEmpty(sid)) { var k = Violations.FirstOrDefault(x => x.Value.staffId == sid).Key; if (k != null) return k; }
+        return v;
+    }
+
+    IEnumerator ScViolation(string id, string kind, float seconds = 0)
     {
         if (string.IsNullOrEmpty(kind) || !Violations.ContainsKey(kind)) kind = Violations.Keys.ElementAt(Random.Range(0, Violations.Count));
         var v = Violations[kind];
@@ -214,7 +225,7 @@ public partial class CafeSim : MonoBehaviour   // باقي الكلاس: CafeSim
         // ground truth للتقييم/التسجيل فقط — الوكيل لازم يعتمد على YOLO مش على هالحدث
         Ev("violation_scenario", null, id, new J().S("staff_id", s.staffId).S("violation", s.uniform).S("camera", cam));
         net?.Done(id);
-        float until = Time.unscaledTime + violationSeconds;
+        float until = Time.unscaledTime + (seconds > 0 ? seconds : violationSeconds);
         while (Time.unscaledTime < until && s.uniform != "ok") yield return null;
         if (s.uniform != "ok") { SwapModel(s, normal); s.uniform = "ok"; }
     }
@@ -471,18 +482,22 @@ public partial class CafeSim : MonoBehaviour   // باقي الكلاس: CafeSim
             case "journey": HandleJourney(raw); break;
             case "watch_ack": { var s = staff.FirstOrDefault(x => x && x.staffId == m.staff_id); var sw = s ? s.GetComponentInChildren<SmartWatch>() : null; if (sw) sw.Tick(m.status == "done"); break; }              // "جرّب بنفسك" (CafeSim.Journey.cs)
             case "staff_stats": HandleStaffStats(raw); break;       // الرقم فوق راس كل موظف
-            case "table_lamp": case "table_lamps": HandleLamps(m.type, raw); break;   // لمبة الطاولة (lamp_contract.md)
+            case "table_lamp": case "table_lamps": if (!WorldFresh) HandleLamps(m.type, raw); break;
+            case "world_state": if (!ffActive) HandleWorld(raw); break;   // مصدر الحقيقة (CafeSim.Sync.cs)   // لمبة الطاولة (lamp_contract.md)
             case "switch_camera":   // الداشبورد ممكن يبعتها على /ws/unity كمان
                 { var rig = FindFirstObjectByType<CameraRig>(); if (rig) rig.SwitchTo(m.camera, m.alias, m.index); }
                 break;
             case "welcome":
+                OnWelcomeSync(m);
                 // Play في Unity = يبدأ اليوم بالداشبورد كمان (زر واحد). إذا الخادم عنده يوم شغّال، هو بيبعتلنا start_normal_day بنفس الساعة
                 if (autoStartDayOnPlay && !m.day_running && !dayRunning) RequestDay("start", speed > 0 ? speed : 2);
                 break;
             case "day_clock":
                 if (!string.IsNullOrEmpty(m.clock)) clockMin = ParseClock(m.clock, clockMin);
-                if (m.rate > 0) simMinPerSec = m.rate <= 1f ? 2f * speed * m.rate : m.rate;   // رحلة جرّب بنفسك: الوقت أبطأ
+                // نفس ساعة الخادم بالزبط: sim_min_per_s إذا موجود، وإلا 2 دقيقة لكل ثانية × rate (BASE_SIM_MIN_PER_S بالخادم)
+                if (m.sim_min_per_s > 0) simMinPerSec = m.sim_min_per_s; else if (m.rate > 0) simMinPerSec = 2f * m.rate;
                 if (m.status == "finished") StartCoroutine(EndDay());
+                srvDayRunning = m.status != "finished";
                 break;
         }
     }
@@ -498,12 +513,14 @@ public partial class CafeSim : MonoBehaviour   // باقي الكلاس: CafeSim
         string id = string.IsNullOrEmpty(m.id) ? NewLocalId() : m.id;
         if (net) net.Ack(id);
         string tb = string.IsNullOrEmpty(m.table) ? null : m.table;
+        if (HandleFastForward(id, m)) return;
+        if (HandleControlCommand(id, m)) return;
         switch (m.scenario)
         {
             case "start_normal_day": StartDay(id, m); break;
             case "pause_day": dayPaused = true; Time.timeScale = 0.0001f; break;
-            case "resume_day": dayPaused = false; SetSpeed(speed); break;
-            case "set_day_speed": SetSpeed(Mathf.RoundToInt(m.speed)); break;
+            case "resume_day": { float keep = simMinPerSec; dayPaused = false; SetSpeed(speed, false); simMinPerSec = m.sim_min_per_s > 0 ? m.sim_min_per_s : keep; break; }
+            case "set_day_speed": SetSpeed(Mathf.RoundToInt(m.speed)); if (m.sim_min_per_s > 0) simMinPerSec = m.sim_min_per_s; break;
             case "stop_day": StartCoroutine(EndDay()); break;
             case "drink_spill": StartCoroutine(ScDrinkSpill(id, tb ?? "T2")); break;
             case "floor_spill": case "spill_floor": MakeFloorSpill(null, id); net?.Done(id); break;
@@ -513,7 +530,7 @@ public partial class CafeSim : MonoBehaviour   // باقي الكلاس: CafeSim
             case "call_waiter": StartCoroutine(ScCallWaiter(id, tb ?? "T3")); break;
             case "bill_request": StartCoroutine(ScBill(id, tb ?? "T1")); break;
             case "supplier_delivery": StartCoroutine(ScDelivery(id, m)); break;
-            case "uniform_violation": StartCoroutine(ScViolation(id, m.violation)); break;
+            case "uniform_violation": StartCoroutine(ScViolation(id, ViolationKey(m.staff_id, m.violation), m.seconds)); break;
             // تحكم الحكم الحي: زبون يدخل ويستنى أوامر (طلب / نداء / فاتورة / مغادرة)
             case "guest_arrive": StartCoroutine(ScGuestArrive(id, tb ?? "T5", m.persona)); break;
             case "guest_order": { var f = ManualAt(tb); if (f != null) f.order = true; else Debug.Log("[Cafe] guest_order: no judge guest at " + tb); if (net) net.Done(id); break; }
@@ -548,8 +565,11 @@ public partial class CafeSim : MonoBehaviour   // باقي الكلاس: CafeSim
     }
 
     // ================================================================ normal day
+    int dayEpoch;                                   // كل يوم جديد بيلغي تنظيف الإغلاق تبع اليوم اللي قبله
     void StartDay(string id, ServerMsg m)
     {
+        if (!dayRunning) ResetSceneForNewDay();       // يوم جديد (مش رجوع لنفس اليوم): المشهد نظيف
+        dayEpoch++;
         dayCmdId = id; dayRunning = true; dayPaused = false;
         if (m.day != null)
         {
@@ -559,8 +579,13 @@ public partial class CafeSim : MonoBehaviour   // باقي الكلاس: CafeSim
             dayDate = m.day.date ?? ""; dayName = m.day.weekday_ar ?? ""; weekday = m.day.weekday;
         }
         else { clockMin = 7 * 60; closeMin = 23 * 60; arrivalsPerHour = null; }
+        // انضمام ليوم شغّال (unity_joined): نبدأ من ساعة الخادم الحالية
+        string nowClock = !string.IsNullOrEmpty(m.clock) ? m.clock : m.day != null ? m.day.clock : null;
+        if (!string.IsNullOrEmpty(nowClock)) clockMin = ParseClock(nowClock, clockMin);
         speed = m.speed > 0 ? Mathf.RoundToInt(m.speed) : 2;
         SetSpeed(speed, m.day == null || m.day.sim_minutes_per_second <= 0);
+        if (m.day != null && m.day.sim_min_per_s > 0) simMinPerSec = m.day.sim_min_per_s;   // سرعة ساعة الخادم بالزبط
+        else if (m.sim_min_per_s > 0) simMinPerSec = m.sim_min_per_s;
         crowd = 1f;
         nextArrivalMin = clockMin + NextGap(clockMin);
         var rig0 = FindFirstObjectByType<CameraRig>();
@@ -681,12 +706,14 @@ public partial class CafeSim : MonoBehaviour   // باقي الكلاس: CafeSim
         yield return new WaitForSeconds(1.5f);
         Ev("guest_left", t.id, dayCmdId, new J().S("camera", "table_cam").S("reason", "closing"));
         t.SetState(TableState.NeedsCleaning);
+        waitingClean[t.id] = Time.unscaledTime; StartCoroutine(CleanFallback(t));
     }
 
     IEnumerator EndDay()
     {
         if (!dayRunning) yield break;
         dayRunning = false; Time.timeScale = 1;
+        int epoch = dayEpoch;
         if (net && !string.IsNullOrEmpty(dayCmdId)) net.Done(dayCmdId);
         // اللي لسا قاعدين (قليلين لأن كل مجموعة طلعت بوقتها قبل الإغلاق) بيطلعوا طاولة طاولة، مش كلهم مرة وحدة
         var left = tables.Where(t => t && !IsJourneyTable(t) && t.guests.Any(g => g && !g.leaving)).OrderBy(_ => Random.value).ToList();
@@ -695,9 +722,11 @@ public partial class CafeSim : MonoBehaviour   // باقي الكلاس: CafeSim
             var group = t.guests.Where(g => g && !g.leaving).ToList();
             StartCoroutine(g0Leave(t, group));
             yield return new WaitForSeconds(Random.Range(2.5f, 5f));
+            if (epoch != dayEpoch) yield break;                // الخادم فتح يوم جديد
         }
         // تنظيف الإغلاق: كل طاولة فاضية بترجع نظيفة (واللمبة بتطفي لأن الكافيه مسكر)
         yield return new WaitForSeconds(8f);
+        if (epoch != dayEpoch) yield break;
         foreach (var t in tables)
         {
             if (!t || t.guests.Count > 0 || t.state == TableState.Free || IsJourneyTable(t)) continue;
@@ -954,7 +983,7 @@ public partial class CafeSim : MonoBehaviour   // باقي الكلاس: CafeSim
     {
         while (waitingClean.ContainsKey(t.id))
         {
-            if (Time.unscaledTime - waitingClean[t.id] > fallbackCleanSeconds)
+            if (Time.unscaledTime - waitingClean[t.id] > (net && net.Connected ? 8f : 4f))   // الوكيل ما بعت clean_table بسرعة: أقرب موظف بينظف فوراً
             {
                 waitingClean.Remove(t.id);
                 if (t.state == TableState.LeftBehind) Act_Collect(t); else Act_CleanTable(t);
@@ -1335,7 +1364,7 @@ public partial class CafeSim : MonoBehaviour   // باقي الكلاس: CafeSim
                 else { var fs = NearestFloorSpill(t); if (fs != null) CleanFloorSpill(fs, m); }
                 break;
             case "collect_item": if (t) { waitingClean.Remove(t.id); var w = PickStaff(m, StaffRole.Waiter, StaffRole.Cashier); w.Enqueue(CollectTask(w, t)); } break;
-            case "serve_water": if (t) { waterServed.Add(t.id); var w = PickStaff(m, StaffRole.Waiter); w.EnqueueUrgent(WaterTask(w, t, Mathf.Max(1, m.qty), t.guests.Count, m.command_id)); } break;
+            case "serve_water": if (t) { waterServed.Add(t.id); var w = PickStaff(m, StaffRole.Waiter); w.EnqueueUrgent(WaterTask(w, t, Mathf.Clamp(Mathf.Max(m.qty, t.guests.Count(g => g && !g.leaving)), 1, 4), t.guests.Count, m.command_id)); } break;
             case "answer_call": if (t) { callPending.Remove(t.id); var w = PickStaff(m, StaffRole.Waiter); w.EnqueueUrgent(AnswerCallTask(w, t)); } break;
             case "bring_bill": if (t) { var w = PickStaff(m, StaffRole.Waiter); w.EnqueueUrgent(VisitTable(w, t, 1.5f, "bill")); } break;
             case "take_order": if (t) { var w = PickStaff(m, StaffRole.Waiter); w.EnqueueUrgent(TakeOrderTask(w, t, m.stay_min > 0 ? m.stay_min : m.minutes, m.task_id)); } break;
@@ -1474,7 +1503,13 @@ public partial class CafeSim : MonoBehaviour   // باقي الكلاس: CafeSim
         if (remake && before > 0) yield return TakeBackWrong(w, t, t.items.Count - before);
     }
 
-    void Act_CleanTable(CafeTable t) { var c = Staff(StaffRole.Cleaner, StaffRole.Waiter); c.Enqueue(CleanTask(c, t)); }
+    void Act_CleanTable(CafeTable t)
+    {
+        // أقرب موظف صالة (منظّف أو نادل) للطاولة
+        var c = staff.Where(s => s && (s.role == StaffRole.Cleaner || s.role == StaffRole.Waiter) && !s.onBreak)
+                     .OrderBy(s => (s.transform.position - t.transform.position).sqrMagnitude).FirstOrDefault() ?? Staff(StaffRole.Cleaner, StaffRole.Waiter);
+        if (c) c.EnqueueUrgent(CleanTask(c, t));
+    }
 
     // صحون عالصينية + فوطة + رجوع الصحون للشباك (CafeSim.Life.cs)
     IEnumerator CleanTask(StaffAgent c, CafeTable t) => CleanTaskLife(c, t);
@@ -1536,9 +1571,12 @@ public partial class CafeSim : MonoBehaviour   // باقي الكلاس: CafeSim
     bool showHud = true;
     void OnGUI()
     {
+        if (Event.current.type == EventType.KeyDown && Event.current.keyCode == KeyCode.F2) devToggle = !devToggle;
+        bool online = net && net.Connected;
+        FastForwardOverlay();
+        if (!ShowDevUi) { CompactHud(online); return; }
         if (!showHud) { if (GUI.Button(new Rect(10, 10, 60, 24), "HUD")) showHud = true; return; }
         GUILayout.BeginArea(new Rect(10, 10, 360, Screen.height - 20), GUI.skin.box);
-        bool online = net && net.Connected;
         GUILayout.Label(online ? "● Server connected" : "○ Offline (" + (net ? net.LastError : "no client") + ")");
         int h = (int)(clockMin / 60), mi = (int)(clockMin % 60);
         GUILayout.Label($"Day: {(dayRunning ? (dayPaused ? "paused" : "running") : "stopped")}   {dayDate} {h:00}:{mi:00}   x{speed}   ~{GroupsPerHour(clockMin):0.0} groups/h");
@@ -1571,7 +1609,10 @@ public partial class CafeSim : MonoBehaviour   // باقي الكلاس: CafeSim
         if (GUILayout.Button("H2 no uniform")) Violate("no_uniform");
         GUILayout.EndHorizontal();
         if (net) foreach (var line in net.log) GUILayout.Label(line, GUILayout.MaxWidth(350));
+        GUILayout.BeginHorizontal();
         if (GUILayout.Button("Hide")) showHud = false;
+        if (online && GUILayout.Button("Close dev panel")) devToggle = false;
+        GUILayout.EndHorizontal();
         GUILayout.EndArea();
     }
 }

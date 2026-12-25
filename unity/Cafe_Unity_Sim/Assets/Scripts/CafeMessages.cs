@@ -17,7 +17,7 @@ using System.Text;
 
 [Serializable] public class DayInfo
 {
-    public string open = "07:00"; public string close = "23:00"; public float sim_minutes_per_second = 4f;
+    public string open = "07:00"; public string close = "23:00"; public float sim_minutes_per_second = 4f, sim_min_per_s; public string clock;
     public string date, weekday_ar; public int weekday = -1;   // تاريخ اليوم الافتراضي ويوم الأسبوع (من الخادم)
     public float[] arrivals;                                    // عدد المجموعات المتوقع بكل ساعة (index = الساعة)
 }
@@ -31,10 +31,10 @@ using System.Text;
     public string area;                                // mop_floor: hall / counter / kitchen / entrance
     public string duty, item_code; public float stay_min; public bool remake;
     public string to_table; public float seconds; public int qty;
-    public float rate; public bool urgent; public string watch_id, text, station, spill_id, assist_id, spot, liquid;          // relocate_guest {table, to_table, staff_id} / talk_to_guest {table, staff_id, seconds}   // take_order / remake_order / stop_duty (journey_contract.md)
+    public float rate; public bool urgent; public string mode; public string watch_id, text, station, spill_id, assist_id, spot, liquid;          // relocate_guest {table, to_table, staff_id} / talk_to_guest {table, staff_id, seconds}   // take_order / remake_order / stop_duty (journey_contract.md)
     public string camera, alias; public int index;   // switch_camera من الداشبورد
     public string group_id, pager, res_id; public float minutes;   // انتظار الطاولة + الحجوزات + البريكات
-    public float speed;
+    public float speed, sim_min_per_s; public int days;   // fast_forward {status: start|done, days}
     public bool unity_connected, ok, day_running;
     public Persona persona;
     public DayInfo day;
@@ -50,7 +50,12 @@ using System.Text;
 }
 
 // لمبة الطاولة (lamp_contract.md): table_lamp = وحدة، table_lamps = كلهم
-[Serializable] public class LampLine { public string table, state, hex, pattern, by; public int[] rgb; }
+// world_state: صورة الكافيه كاملة من الخادم (كل 2 ث + عند أي تغيير)
+[Serializable] public class WorldDay { public string status, clock, date, weekday_ar, mode; public float speed, sim_min_per_s; }
+[Serializable] public class WorldTable { public string table, state, lamp, lamp_hex, source; public int guests, seats; }
+[Serializable] public class WorldMsg { public string type; public bool open = true; public WorldDay day; public WorldTable[] tables; }
+
+[Serializable] public class LampLine { public string table, state, hex, pattern, by; public int[] rgb; public int guests = -1; }
 [Serializable] public class LampMsg { public string type, table, state, hex, pattern, by; public int[] rgb; public LampLine[] lamps; }
 
 // الأرقام فوق راس كل موظف

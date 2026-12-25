@@ -26,7 +26,7 @@ public class VisionStreamer : MonoBehaviour
     [Range(0.5f, 12f)] public float analysisFps = 4f;   // مجموع الإطارات/ثانية لكل الكاميرات (12 كاميرا = كل وحدة ~كل 3 ثواني)
     public float tableFootprintMargin = 0.5f;   // متر حول الكراسي = منطقة الطاولة بالصورة
 
-    public bool Connected => ws != null && ws.State == WebSocketState.Open;
+    public bool Connected => WebSock.Browser ? bws.Open : ws != null && ws.State == WebSocketState.Open;
     public string status = "connecting…";
     public int sent, dropped;
     public float realFps;
@@ -58,6 +58,11 @@ public class VisionStreamer : MonoBehaviour
         tex = new Texture2D(width, height, TextureFormat.RGB24, false);
         cts = new CancellationTokenSource();
         url = Url;
+        if (WebSock.Browser)
+        {   // المتصفح: أخف (التحليل والبث على نفس الـ thread)
+            fps = Mathf.Min(fps, 6); analysisFps = Mathf.Min(analysisFps, 1f);
+            StartCoroutine(BrowserLoop()); StartCoroutine(CaptureLoop()); return;
+        }
         var tok = cts.Token;
         Task.Run(() => ConnectLoop(tok));     // الشبكة على thread لحاله (ما بتوقف لما يونيتي مش بالواجهة)
         Task.Run(() => SendLoop(tok));
@@ -66,11 +71,42 @@ public class VisionStreamer : MonoBehaviour
 
     void OnDestroy()
     {
-        try { cts?.Cancel(); ws?.Abort(); } catch { }
+        try { cts?.Cancel(); ws?.Abort(); bws.Close(); } catch { }
         if (rt) Destroy(rt); if (tex) Destroy(tex);
     }
 
-    public void Reconnect() { try { ws?.Abort(); } catch { } }
+    public void Reconnect() { try { ws?.Abort(); bws.Close(); } catch { } }
+    readonly WebSock bws = new WebSock();          // نسخة المتصفح (WebGL)
+
+    System.Collections.IEnumerator BrowserLoop()
+    {
+        float retry = 0; bool was = false;
+        while (true)
+        {
+            url = Url;
+            if (WebSock.Busy || (bws.Dead && bws.CheckClosedBusy())) { yield return null; continue; }   // متصفح ثاني هو اللي شغّال
+            if (bws.Dead || bws.Url != url)
+            {
+                if (was) { was = false; status = "closed"; }
+                if (Time.unscaledTime >= retry) { bws.Connect(url); retry = Time.unscaledTime + 3f; status = "connecting…"; }
+            }
+            else if (bws.Open)
+            {
+                if (!was) { was = true; status = "connected"; announce = true; }
+                string s; int n = 0;
+                while (n++ < 50 && (s = bws.Receive()) != null) { WebSock.CheckBusy(s); inbox.Enqueue(s); }
+                while (textOut.TryDequeue(out var tx)) bws.Send(tx);
+                if (bws.Buffered < 512 * 1024)               // الإنترنت بطيء: ما بنكدّس إطارات
+                {
+                    byte[] f, a; bool isText;
+                    lock (frameLock) { f = pendingFrame; isText = pendingIsText; pendingFrame = null; a = pendingAnalysis; pendingAnalysis = null; }
+                    if (f != null) { if (isText) bws.Send(Encoding.UTF8.GetString(f)); else bws.Send(f); sent++; }
+                    if (a != null) { bws.Send(a); analysisSent++; }
+                }
+            }
+            yield return null;
+        }
+    }
 
     // ------------------------------------------------------------ network (background threads)
     async Task ConnectLoop(CancellationToken ct)

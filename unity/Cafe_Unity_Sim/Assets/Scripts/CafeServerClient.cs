@@ -16,6 +16,8 @@ public class CafeServerClient : MonoBehaviour
     [Header("عنوان السيرفر: 127.0.0.1 إذا على نفس الجهاز، أو رابط كامل مثل https://xxx.onrender.com")]
     public string serverIp = "127.0.0.1";
     public int port = 8000;
+    [Tooltip("السيرفر الأونلاين (زر Online بقائمة يونيتي)")] public string onlineUrl = "https://smart-cafe-os-dt7f.onrender.com";
+    public bool IsOnline => (serverIp ?? "").StartsWith("https://") || (serverIp ?? "").StartsWith("wss://");
 
     /// ws(s) URL for a server path. serverIp may be a plain IP/host (uses port) or a full http(s)/ws(s) URL (no port added).
     public string WsUrl(string path)
@@ -38,12 +40,13 @@ public class CafeServerClient : MonoBehaviour
     }
     public bool logTraffic = true;
 
-    public bool Connected => ws != null && ws.State == WebSocketState.Open;
+    public bool Connected => WebSock.Browser ? bws.Open : ws != null && ws.State == WebSocketState.Open;
     public string LastError { get; private set; } = "";
     public event Action<ServerMsg, string> OnMessage;
     public readonly List<string> log = new List<string>();
 
     ClientWebSocket ws;
+    readonly WebSock bws = new WebSock();          // نسخة المتصفح (WebGL)
     CancellationTokenSource cts;
     readonly ConcurrentQueue<string> inbox = new ConcurrentQueue<string>();
     readonly ConcurrentQueue<string> outbox = new ConcurrentQueue<string>();
@@ -56,6 +59,7 @@ public class CafeServerClient : MonoBehaviour
     {
         I = this;
         ApplyServerOverride();
+        if (WebSock.Browser) serverIp = WebSock.BrowserServer(onlineUrl);   // بالمتصفح: أونلاين تلقائياً
         // مهم: لما تضغط عالداشبورد بالمتصفح، يونيتي بيضل شغّال (قبل كان بيوقف فبينقطع الاتصال "The operation was canceled" وبتضيع أحداث الطاولات)
         Application.runInBackground = true;
     }
@@ -64,16 +68,17 @@ public class CafeServerClient : MonoBehaviour
     {
         cts = new CancellationTokenSource();
         url = WsUrl("/ws/unity");
+        InvokeRepeating(nameof(Ping), 10f, 10f);
+        if (WebSock.Browser) { StartCoroutine(BrowserLoop()); return; }
         var tok = cts.Token;
         // الشبكة على thread لحاله: الردّ على ping السيرفر ما بيستنى فريمات يونيتي
         Task.Run(() => ReceiveLoop(tok));
         Task.Run(() => SendLoop(tok));
-        InvokeRepeating(nameof(Ping), 10f, 10f);
     }
 
     void OnDestroy()
     {
-        try { cts?.Cancel(); ws?.Abort(); } catch { }
+        try { cts?.Cancel(); ws?.Abort(); bws.Close(); } catch { }
     }
 
     async Task ReceiveLoop(CancellationToken ct)
@@ -105,6 +110,31 @@ public class CafeServerClient : MonoBehaviour
             try { ws?.Dispose(); } catch { }
             ws = null;
             try { await Task.Delay(3000, ct); } catch { }
+        }
+    }
+
+    // المتصفح: كل شي على الـ main thread (ما في threads بـ WebGL)
+    System.Collections.IEnumerator BrowserLoop()
+    {
+        float retry = 0; bool was = false;
+        while (true)
+        {
+            url = WsUrl("/ws/unity");
+            if (WebSock.Busy || (bws.Dead && bws.CheckClosedBusy())) { yield return null; continue; }   // متصفح ثاني هو اللي شغّال
+            if (bws.Dead || bws.Url != url)
+            {
+                if (was) { was = false; LastError = "closed"; }
+                if (Time.unscaledTime >= retry) { bws.Connect(url); retry = Time.unscaledTime + 3f; }
+            }
+            else if (bws.Open)
+            {
+                if (!was) { was = true; LastError = ""; justConnected = true; }
+                string s; int n = 0;
+                while (n++ < 200 && (s = bws.Receive()) != null) { WebSock.CheckBusy(s); inbox.Enqueue(s); }
+                n = 0;
+                while (n++ < 50 && outbox.TryDequeue(out var msg)) bws.Send(msg);
+            }
+            yield return null;
         }
     }
 
@@ -145,7 +175,39 @@ public class CafeServerClient : MonoBehaviour
         }
     }
 
-    public void Reconnect() { try { ws?.Abort(); } catch { } }   // بيرجع يتصل على serverIp الجديد
+    // متصفح ثاني شغّال المحاكاة: رسالة بنص الشاشة + زر يفتح الكاميرات بالداشبورد
+    void OnGUI()
+    {
+        if (!WebSock.Busy) return;
+        bool small = Screen.width < 520 || Screen.height < 320;   // الإطار الصغير بالداشبورد
+        if (small)
+        {
+            // إطار صغير جوّا الداشبورد: رسالة قصيرة تغطي الإطار + زر إعادة المحاولة (الكاميرات أصلاً بنفس الصفحة)
+            var full = new Rect(0, 0, Screen.width, Screen.height);
+            GUI.Box(full, ""); GUI.Box(full, ""); GUI.Box(full, "");
+            int fs = Mathf.Clamp(Screen.width / 22, 10, 16);
+            var s2 = new GUIStyle(GUI.skin.label) { fontSize = fs, wordWrap = true, alignment = TextAnchor.MiddleCenter };
+            float bh = Mathf.Clamp(Screen.height * 0.18f, 22, 36);
+            GUI.Label(new Rect(8, 4, Screen.width - 16, Screen.height - bh - 14), "3D cafe is running in another window.\nWatch it in the Cameras tab.", s2);
+            var bs = new GUIStyle(GUI.skin.button) { fontSize = fs };
+            if (GUI.Button(new Rect(Screen.width / 2f - 60, Screen.height - bh - 6, 120, bh), "Try again", bs))
+            { WebSock.BusyText = null; Reconnect(); var vs0 = FindAnyObjectByType<VisionStreamer>(); if (vs0) vs0.Reconnect(); }
+            return;
+        }
+        float w = Mathf.Min(560, Screen.width - 40), h = 190;
+        var r = new Rect((Screen.width - w) / 2, (Screen.height - h) / 2, w, h);
+        GUI.Box(r, ""); GUI.Box(r, "");
+        var st = new GUIStyle(GUI.skin.label) { fontSize = 18, wordWrap = true, alignment = TextAnchor.MiddleCenter };
+        GUI.Label(new Rect(r.x + 20, r.y + 15, w - 40, 90), WebSock.BusyText, st);
+        string origin = (serverIp ?? "").TrimEnd('/');
+        if (origin.StartsWith("wss://")) origin = "https://" + origin.Substring(6);
+        if (GUI.Button(new Rect(r.x + 20, r.y + 115, w / 2 - 30, 50), "Watch live cameras"))
+            Application.OpenURL(WebSock.BusyUrl.StartsWith("http") ? WebSock.BusyUrl : origin + WebSock.BusyUrl);
+        if (GUI.Button(new Rect(r.x + w / 2 + 10, r.y + 115, w / 2 - 30, 50), "Try again"))
+        { WebSock.BusyText = null; Reconnect(); var vs = FindAnyObjectByType<VisionStreamer>(); if (vs) vs.Reconnect(); }
+    }
+
+    public void Reconnect() { try { ws?.Abort(); bws.Close(); } catch { } }   // بيرجع يتصل على serverIp الجديد
 
     public void Send(string json)
     {

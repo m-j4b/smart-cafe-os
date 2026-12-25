@@ -313,7 +313,19 @@ public partial class CafeSim
     {
         if (!bottleLoaded) { bottlePrefab = Resources.Load<GameObject>("WaterBottle"); bottleLoaded = true; }
         GameObject b;
-        if (bottlePrefab) { b = Instantiate(bottlePrefab); foreach (var c in b.GetComponentsInChildren<Collider>()) Destroy(c); }
+        if (bottlePrefab)
+        {   // الموديل جاي من بليندر بدوران خاص (كان ينام عالطاولة لما الموظف يحطه): بنحطه جوّا أب، والأب بس هو اللي بيلف
+            b = new GameObject("WaterBottle");
+            var m = Instantiate(bottlePrefab, b.transform, false); foreach (var c in m.GetComponentsInChildren<Collider>()) Destroy(c);
+            var rs = m.GetComponentsInChildren<Renderer>();
+            if (rs.Length > 0)
+            {
+                var bb = rs[0].bounds; foreach (var r in rs) bb.Encapsulate(r.bounds);
+                // إذا الطول أفقي (العرض أكبر من الارتفاع): نوقّفه
+                if (bb.size.y < Mathf.Max(bb.size.x, bb.size.z)) { m.transform.localRotation = (bb.size.x > bb.size.z ? Quaternion.Euler(0, 0, 90) : Quaternion.Euler(90, 0, 0)) * m.transform.localRotation; bb = rs[0].bounds; foreach (var r in rs) bb.Encapsulate(r.bounds); }
+                m.transform.localPosition -= new Vector3(bb.center.x, bb.min.y, bb.center.z) - b.transform.position;   // القاعدة على الأرض والمركز بالنص
+            }
+        }
         else
         {   // احتياط لو الموديل مش موجود
             b = new GameObject("WaterBottle");
@@ -328,10 +340,20 @@ public partial class CafeSim
     void ServeWater(CafeTable t, int guests, string cmd)
     {
         if (!t || waterServed.Contains(t.id)) return;
-        if (net && net.Connected) return;                            // الخادم بيقرر: بيبعت serve_water (وبيحسبها عالفاتورة)
+        if (net && net.Connected) { StartCoroutine(WaterIfServerSilent(t, guests, cmd)); return; }   // الخادم بيقرر: بيبعت serve_water، وإذا سكت بنجيبها إحنا
         waterServed.Add(t.id);
         var w = Staff(StaffRole.Waiter);
-        if (w) w.EnqueueUrgent(WaterTask(w, t, Mathf.Clamp(Mathf.CeilToInt(guests / 3f), 1, 3), guests, cmd));
+        if (w) w.EnqueueUrgent(WaterTask(w, t, Mathf.Clamp(guests, 1, 4), guests, cmd));   // قنينة لكل زبون
+    }
+
+    IEnumerator WaterIfServerSilent(CafeTable t, int guests, string cmd)
+    {
+        float until = Time.unscaledTime + 15f;
+        while (Time.unscaledTime < until && !waterServed.Contains(t.id)) yield return null;
+        if (waterServed.Contains(t.id) || t.guests.Count(g => g && !g.leaving) == 0) yield break;
+        waterServed.Add(t.id);
+        var w = Staff(StaffRole.Waiter);
+        if (w) w.EnqueueUrgent(WaterTask(w, t, Mathf.Clamp(guests, 1, 4), guests, cmd));
     }
 
     IEnumerator WaterTask(StaffAgent w, CafeTable t, int qty, int guests, string cmd)
@@ -346,7 +368,7 @@ public partial class CafeSim
         w.walker.FaceNow(t.transform.position);
         for (int i = 0; i < bottles.Count; i++)
         {
-            var at = Vector3.Lerp(t.TopCenter, t.ItemPos(i * 2), 0.35f).With(y: t.TopCenter.y + 0.005f);
+            var at = Vector3.Lerp(t.TopCenter, t.ItemPos(i), 0.45f).With(y: t.TopCenter.y + 0.005f);   // قدّام كل زبون
             w.PutDown(bottles[i], at); t.items.Add(bottles[i]);
             yield return new WaitForSeconds(0.3f);
         }
@@ -552,8 +574,8 @@ public partial class CafeSim
         try { m = JsonUtility.FromJson<LampMsg>(raw); } catch { }
         if (m == null) return;
         lampMsgsSeen = true; lastLampMsgAt = Time.unscaledTime;
-        if (type == "table_lamps") { if (m.lamps != null) foreach (var l in m.lamps) ApplyLamp(l); }
-        else ApplyLamp(new LampLine { table = m.table, state = m.state, hex = m.hex, pattern = m.pattern, rgb = m.rgb });
+        if (type == "table_lamps") { if (m.lamps != null) foreach (var l in m.lamps) { NoteServerLamp(l); ApplyLamp(l); } }
+        else { var one = new LampLine { table = m.table, state = m.state, hex = m.hex, pattern = m.pattern, rgb = m.rgb }; NoteServerLamp(one); ApplyLamp(one); }
     }
 
     void ApplyLamp(LampLine l)

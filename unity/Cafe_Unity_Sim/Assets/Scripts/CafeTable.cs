@@ -67,8 +67,10 @@ public class CafeTable : MonoBehaviour
         SetState(state);
     }
 
+    public float lastChange = -999f;                              // آخر تغيير محلي (المزامنة مع الخادم بتستنى شوي بعده)
     public void SetState(TableState s)
     {
+        if (state != s) lastChange = Time.unscaledTime;
         state = s;
         if (ServerControls) return;                               // الخادم هو اللي بيقرر اللون
         // نفس ألوان الداشبورد/الأردوينو بالزبط (lamps.py) لما الخادم مش متصل

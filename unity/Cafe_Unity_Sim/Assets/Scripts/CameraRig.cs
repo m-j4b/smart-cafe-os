@@ -1,4 +1,4 @@
-// CameraRig.cs — 14 كاميرا (Cam_Hall_* ... Cam_Parking, Cam_StorageDoor, Cam_Barista) + أزرار التحكيم + بث لقطات JPEG لـ YOLO كل ثانية.
+﻿// CameraRig.cs — 14 كاميرا (Cam_Hall_* ... Cam_Parking, Cam_StorageDoor, Cam_Barista) + أزرار التحكيم + بث لقطات JPEG لـ YOLO كل ثانية.
 // الكاميرات بتنعمل وبتنحط مكانها من Cafe > 2) Build Scene. هون بس التشغيل.
 using System.Collections;
 using System.Collections.Generic;
@@ -84,7 +84,7 @@ public class CameraRig : MonoBehaviour
         var savedUrl = PlayerPrefs.GetString("yolo_url", yoloUrl);
         if (!savedUrl.Contains(":5000")) yoloUrl = savedUrl;               // المنفذ القديم 5000 بيتجاهله
         var savedIp = PlayerPrefs.GetString("server_ip", "");
-        if (savedIp != "" && CafeServerClient.I) CafeServerClient.I.serverIp = savedIp;
+        if (savedIp != "" && CafeServerClient.I && !WebSock.Browser) CafeServerClient.I.serverIp = savedIp;
         SetEvening(false);
         Show(0);
         StartCoroutine(StreamLoop());
@@ -220,9 +220,16 @@ public class CameraRig : MonoBehaviour
         Debug.Log("[Cafe] saved frames to " + Path.GetFullPath(saveFolder));
     }
 
+    // Local = سيرفر جهازك (127.0.0.1:8000) ، Online = سيرفر Render (wss) — نفس الداشبورد والكاميرات
+    void SwitchServer(CafeServerClient net, string target)
+    {
+        net.serverIp = target; PlayerPrefs.SetString("server_ip", target);
+        net.Reconnect(); var vs = GetComponent<VisionStreamer>(); if (vs) vs.Reconnect();
+    }
     // ---------- الأزرار (يمين الشاشة)
     void OnGUI()
     {
+        if (!CafeSim.ShowDevUi) return;                 // التحكم من الداشبورد (F2 بيظهر الأزرار للتجربة)
         var bg = GUI.backgroundColor;
         GUILayout.BeginArea(new Rect(Screen.width - 190, 10, 180, Screen.height - 20), GUI.skin.box);
         GUILayout.Label("Cameras");
@@ -252,7 +259,13 @@ public class CameraRig : MonoBehaviour
             GUILayout.Label("Server (port " + net.port + ")");
             string ip = GUILayout.TextField(net.serverIp);
             if (ip != net.serverIp) { net.serverIp = ip; PlayerPrefs.SetString("server_ip", ip); }
-            if (GUILayout.Button("Reconnect")) { net.Reconnect(); var vs = GetComponent<VisionStreamer>(); if (vs) vs.Reconnect(); }
+            GUILayout.BeginHorizontal();
+            GUI.backgroundColor = !net.IsOnline ? Color.green : bg;
+            if (GUILayout.Button("Local")) SwitchServer(net, "127.0.0.1");
+            GUI.backgroundColor = net.IsOnline ? new Color(0.3f, 0.7f, 1f) : bg;
+            if (GUILayout.Button("Online")) SwitchServer(net, net.onlineUrl);
+            GUILayout.EndHorizontal();
+            GUI.backgroundColor = bg;            if (GUILayout.Button("Reconnect")) { net.Reconnect(); var vs = GetComponent<VisionStreamer>(); if (vs) vs.Reconnect(); }
         }
         var vis = GetComponent<VisionStreamer>();
         if (vis)
