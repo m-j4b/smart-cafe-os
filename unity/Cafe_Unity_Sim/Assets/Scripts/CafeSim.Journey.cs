@@ -365,6 +365,8 @@ public partial class CafeSim
         for (int i = 0; i < qty; i++) { var b = MakeWaterBottle(); w.Carry(b); b.transform.localPosition = new Vector3((i - (qty - 1) / 2f) * 0.1f, 0, 0); bottles.Add(b); }
         if (t.guests.Count(g => g && !g.leaving) == 0) { foreach (var b in bottles) Destroy(b); w.DropCarry(); waterServed.Remove(t.id); yield break; }
         yield return w.GoTo(t.ServicePos);
+        if (t.guests.Count(g => g && !g.leaving) == 0)          // طلعوا وهو جاي: بيرجّع المي (ما بيضل قناني على طاولة فاضية)
+        { foreach (var b in bottles) if (b) Destroy(b); w.DropCarry(); if (w.anim) w.anim.carrying = false; waterServed.Remove(t.id); yield break; }
         w.walker.FaceNow(t.transform.position);
         for (int i = 0; i < bottles.Count; i++)
         {

@@ -17,6 +17,7 @@ import asyncio
 import os
 import math
 import random
+import time
 from datetime import datetime
 
 from . import behavior
@@ -926,6 +927,10 @@ class DayEngine:
             info = self.orders.get(o["order_id"]) or {}
             if o.get("source") == "table_open" or m - info.get("seen", m) > 2:
                 continue
+            sc = self.scene.get(o["table_id"])            # the 3D scene itself says the table is empty, or its guests just left:
+            if (sc and sc[0] != "Occupied" and time.time() - sc[2] <= 15) or \
+                    m - self._left_at.get(o["table_id"], -1e9) < REVISIT_MIN:
+                continue                                # an old order must not seat a new "guest" there every minute
             t = tables.get(o["table_id"])
             if t and t["state"] in ("Clean", "Needs Cleaning") and o["table_id"] not in self.parties:
                 tid = o["table_id"]
@@ -1003,7 +1008,7 @@ class DayEngine:
                                    "own": self.mode == "demo" and not (persona or {}).get("journey"),
                                    "journey": bool((persona or {}).get("journey"))}
             self.parties[table]["counted"] = True
-            if source != "demo" or self.mode != "demo":
+            if fresh_party and (source != "demo" or self.mode != "demo"):   # a camera flicker is not a new group
                 self.stats["groups"] += 1
                 self.stats["guests"] += int((persona or {}).get("guests") or 1)
         else:
@@ -1446,15 +1451,22 @@ class DayEngine:
                 except Exception:
                     pass
 
-    async def _cleaned(self, tid, expected):
+    async def _cleaned(self, tid, expected, wait=6):
         t = self.tables().get(tid)
         if not t or t["state"] != expected:
             return
         if expected == "Needs Cleaning" and self.vision_live():
-            # the cameras decide when it is clean (staff seen working at the table); the agent only follows up
+            # the cameras decide when it is clean (staff seen working at the table); the agent only follows up.
+            # A table the café itself shows as free or in use is the camera's mistake: nobody to remind. And each
+            # reminder waits longer than the last (6, 12, 24, 30 min): the job is already in the waiter's queue.
+            s = self.scene.get(tid)
+            if s and time.time() - s[2] <= 15 and s[0] in ("Clean", "Occupied"):
+                self.later(6, self._cleaned, tid, expected, wait)
+                return
             await self.agent(f"{tid} لسا بدها تنظيف", [f"⏱️ الكاميرا ما شافت موظف ينظف {tid} خلال المهلة",
                                                        "📣 الوكيل ذكّر الموظف وأبلغ المدير"], "warn", tid, "clean_table")
-            self.later(6, self._cleaned, tid, expected)
+            wait = min(wait * 2, 30)
+            self.later(wait, self._cleaned, tid, expected, wait)
             return
         try:
             self.data.set_table_state(tid, "Clean", by="staff (agent)")

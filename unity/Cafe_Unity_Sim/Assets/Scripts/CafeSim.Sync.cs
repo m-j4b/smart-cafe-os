@@ -17,7 +17,8 @@ public partial class CafeSim
     readonly Dictionary<string, float> srvMismatchSince = new Dictionary<string, float>();
     readonly Dictionary<string, float> syncBusyUntil = new Dictionary<string, float>();
     bool srvDayRunning;
-    public int syncFixes;                       // كم مرة صحّحنا المشهد (للعرض)
+    public int syncFixes;
+    public bool obeyServerTables = false;       // true = المشهد بيمشي ورا حالة الطاولات بالخادم (السلوك القديم)                       // كم مرة صحّحنا المشهد (للعرض)
 
     const float LocalGrace = 10f;               // بعد أي تغيير محلي: نستنى الخادم يلحق
     const float MismatchHold = 6f;              // لازم الاختلاف يضل هالقد قبل ما نصحّح
@@ -61,7 +62,9 @@ public partial class CafeSim
         while (true)
         {
             yield return wait;
-            if (!(net && net.Connected) || !dayRunning || !LampsFromServer || ffActive) { srvMismatchSince.Clear(); continue; }
+            // اللعبة هي الكافيه: السيستم بيشوف وبيقرر شغل الموظفين، بس ما بيحرّك زباين ولا بيطلّعهم.
+            // (قبل: لما الكاميرا تغلط، كان يطلّع زباين وهم رايحين يقعدوا، أو يجيب زباين لطاولة فاضية)
+            if (!obeyServerTables || !(net && net.Connected) || !dayRunning || !LampsFromServer || ffActive) { srvMismatchSince.Clear(); continue; }
             foreach (var t in tables)
             {
                 if (!t || IsJourneyTable(t) || waitQueue.Any(w => w != null && w.table == t)) continue;

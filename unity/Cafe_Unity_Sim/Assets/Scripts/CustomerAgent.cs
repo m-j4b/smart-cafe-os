@@ -31,11 +31,12 @@ public class CustomerAgent : MonoBehaviour
 
     public void SitAt(CafeTable t, int s)
     {
+        if (leaving || !t) return;        // قام يطلع وهو لسا ماشي للكرسي: ما يقعد بنص الطريق
         table = t; seat = s;
         if (!t.guests.Contains(this)) t.guests.Add(this);
         var seatPos = t.SeatPos(s); seatPos.y = Walker.FloorY;
         transform.position = seatPos;
-        walker.FaceNow(t.transform.position);
+        walker.FaceNow(seatPos + t.FacingFrom(s));    // وجهه للطاولة (بالطاولة الطويلة: لقدّام، مش لنصها)
         walker.Seated = true;
         if (!wheelchair && anim)
         {
@@ -64,7 +65,9 @@ public class CustomerAgent : MonoBehaviour
         seat = s;
         if (!t.guests.Contains(this)) t.guests.Add(this);
         yield return WalkTo(t.ApproachPos(s));
+        if (leaving || !this) yield break;                 // انطلب منه يطلع وهو ماشي: Leave() هو اللي بيمشّيه
         yield return walker.Follow(new[] { t.SeatPos(s) });
+        if (leaving || !this) yield break;
         SitAt(t, s);
     }
 
@@ -75,8 +78,20 @@ public class CustomerAgent : MonoBehaviour
         if (anim) anim.raiseHand = false;
     }
 
+    // احتياط: ما في حدا بيمشي وهو بوضعية القعدة
+    void LateUpdate()
+    {
+        if (anim && anim.sitting && walker && walker.Moving) Stand();
+    }
+
+    void OnDestroy()
+    {
+        if (table) table.guests.Remove(this);           // ما يضل زبون "ميت" بقائمة الطاولة (كانت تضل محجوزة)
+    }
+
     public IEnumerator Leave()
     {
+        if (leaving) yield break;                        // أمرين طلوع لنفس الزبون: واحد بيكفي
         leaving = true;
         if (table) { table.guests.Remove(this); }
         Stand();

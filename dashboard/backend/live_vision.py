@@ -213,6 +213,36 @@ def find_onnx_models():
     return out
 
 
+PEOPLE_MIN = float(os.getenv("CAFE_PEOPLE_CONF", "0.5"))          # a person box needs at least this confidence
+PEOPLE_SURE = float(os.getenv("CAFE_PEOPLE_SURE", "0.7"))        # from here a person on a chair is believed
+
+
+def _iou(a, b):
+    ix, iy = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
+    if ix <= 0 or iy <= 0:
+        return 0.0
+    inter = ix * iy
+    return inter / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter + 1e-9)
+
+
+def drop_furniture_people(boxes):
+    """The people model learned with white furniture and sometimes calls an empty dark chair a (mostly elderly)
+    guest. Weak person boxes go, and so do the unsure ones that coincide with a chair or table of the tables model.
+    CAFE_PEOPLE_FILTER=0 turns it off (for a people model trained on the dark furniture)."""
+    if os.getenv("CAFE_PEOPLE_FILTER", "1") == "0":
+        return boxes
+    furniture = [b["bbox"] for b in boxes if b["model"] == "tables" and b["name"] in ("chair", "table")]
+    out = []
+    for b in boxes:
+        if b["model"] == "people" and b["name"].startswith(("customer_", "staff_")):
+            if b["conf"] < PEOPLE_MIN:
+                continue
+            if b["conf"] < PEOPLE_SURE and any(_iou(b["bbox"], f) >= 0.5 for f in furniture):
+                continue
+        out.append(b)
+    return out
+
+
 class YoloWorker:
     """Runs every found model on the newest frame and merges the boxes (each box has a `model`)."""
 
@@ -343,7 +373,7 @@ class YoloWorker:
                 boxes.append({"cls": cls, "name": name, "ar": CLASS_AR.get(name, name), "model": slot,
                               "conf": round(float(b.conf[0]), 3),
                               "bbox": [round(x0 / w, 4), round(y0 / h, 4), round(x1 / w, 4), round(y1 / h, 4)]})
-        return boxes
+        return drop_furniture_people(boxes)
 
     def _run(self):
         if not self._load():
@@ -514,6 +544,7 @@ class VisionHub:
                               "model": str(b.get("model", ""))[:20], "conf": round(float(b.get("conf", 0)), 3), "bbox": bb})
             except Exception:
                 continue
+        boxes = drop_furniture_people(boxes)
         self.edge_n += 1
         self.yolo.fps = float(cmd.get("fps") or 0)
         self._on_det({"type": "detections", "seq": cmd.get("seq"), "camera": cmd.get("camera") or self.active.get("camera"),

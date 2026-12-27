@@ -73,3 +73,41 @@ def test_cups_keep_a_table_dirty_and_bags_mean_left_behind():
         tv.update("C", [bag], ts=now + k)
         ch = tv.decide({"T1": "Clean"}, now=now + k + 0.1)
     assert ch and ch[0][1] == "Left Behind"
+
+def test_an_old_order_or_a_flicker_never_adds_new_guests():
+    """An order left open on an empty table seated one invented guest a minute: 323 guests on a day that had 25."""
+    from backend.day_sim import DayEngine  # noqa: F401
+    day = judges_router.day
+    with TestClient(app) as c:
+        c.post("/api/judges/day", json={"action": "start", "speed": 1})
+        c.post("/api/judges/day", json={"action": "pause"})
+        day.on_seated("T3", {"guests": 2}, "camera")
+        groups, guests = day.stats["groups"], day.stats["guests"]
+        for _ in range(5):                       # the camera loses the table and finds it again
+            day.on_left("T3")
+            day.on_seated("T3", {"guests": 2}, "camera")
+        assert (day.stats["groups"], day.stats["guests"]) == (groups, guests)
+        c.post("/api/judges/day", json={"action": "stop"})
+
+
+def test_cleaning_reminders_get_rarer_and_skip_camera_mistakes(monkeypatch):
+    """One dirty table got a "clean it" order every 6 minutes, also for a table that was in use all along."""
+    import asyncio
+    day = judges_router.day
+    sent, later = [], []
+
+    async def agent(*a, **k):
+        sent.append(a)
+
+    monkeypatch.setattr(day, "tables", lambda: {"T3": {"state": "Needs Cleaning"}})
+    monkeypatch.setattr(day, "vision_live", lambda: True)
+    monkeypatch.setattr(day, "agent", agent)
+    monkeypatch.setattr(day, "later", lambda m, fn, *a: later.append((m, a)))
+    monkeypatch.setattr(day, "scene", {"T3": ("Needs Cleaning", 0, time.time())})
+    asyncio.run(day._cleaned("T3", "Needs Cleaning"))
+    for _ in range(3):
+        asyncio.run(day._cleaned(*later[-1][1]))
+    assert [m for m, _ in later] == [12, 24, 30, 30] and len(sent) == 4
+    day.scene["T3"] = ("Occupied", 2, time.time())       # guests sit there: only the camera calls it dirty
+    asyncio.run(day._cleaned("T3", "Needs Cleaning"))
+    assert len(sent) == 4 and len(later) == 5            # no order, but it looks again

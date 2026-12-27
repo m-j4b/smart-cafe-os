@@ -1354,7 +1354,17 @@ public partial class CafeSim : MonoBehaviour   // باقي الكلاس: CafeSim
                 if (t && (m.remake || remakeTables.Contains(t.id))) { remakeTables.Remove(t.id); var w = PickStaff(m, StaffRole.Waiter); w.EnqueueUrgent(DeliverTask(w, t, true)); }
                 else if (t && (waitingOrder.ContainsKey(t.id) || preparing.Contains(t.id) || atPass.ContainsKey(t.id) || IsJourneyTable(t))) DeliverOrder(t, m.order_id, PickStaff(m, StaffRole.Waiter));
                 break;
-            case "clean_table": if (t) { waitingClean.Remove(t.id); var c = PickStaff(m, StaffRole.Cleaner, StaffRole.Waiter); c.Enqueue(CleanTask(c, t)); } break;
+            case "clean_table":
+                if (t && !(cleanQueued.TryGetValue(t.id, out var qAt) && Time.unscaledTime - qAt < 90f))           // تذكير ثاني لنفس الطاولة: الشغلة أصلاً بطابور حدا
+                {
+                    waitingClean.Remove(t.id);
+                    var c = PickStaff(m, StaffRole.Cleaner, StaffRole.Waiter);
+                    if (c && c.Load >= 2) { var free = Staff(StaffRole.Cleaner, StaffRole.Waiter); if (free && free.Load < c.Load) c = free; }   // اللي سمّاه الوكيل مشغول بزباين: أفضى واحد بالصالة بياخذها
+                    cleanQueued[t.id] = Time.unscaledTime;
+                    // طاولة وسخة فعلاً وفاضية: أول شغلة بعد اللي بإيده (كانت آخر الطابور وما يوصلها الدور طول ما في زباين)
+                    if (t.state != TableState.Free && t.state != TableState.Reserved && t.guests.Count(g => g && !g.leaving) == 0) c.EnqueueUrgent(CleanTaskOnce(c, t)); else c.Enqueue(CleanTaskOnce(c, t));
+                }
+                break;
             case "assist_entry": case "greet_guest": case "greet_at_door": case "assist_guest":
                 { var a = !string.IsNullOrEmpty(m.assist_id) && assists.ContainsKey(m.assist_id) ? assists[m.assist_id] : assists.Values.FirstOrDefault(x => x.host == null && !x.finished); if (a != null) StartAssist(a, m); }
                 break;
@@ -1491,6 +1501,8 @@ public partial class CafeSim : MonoBehaviour   // باقي الكلاس: CafeSim
         }
         yield return new WaitForSeconds(0.4f);
         yield return w.GoTo(t.ServicePos);
+        if (t.guests.Count(g => g && !g.leaving) == 0)          // الزباين طلعوا وهو جاي: بيرجّع الطلب للمطبخ بدل ما يحطه على طاولة فاضية
+        { foreach (var it in carried) if (it) Destroy(it); w.DropCarry(); if (w.anim) w.anim.carrying = false; yield break; }
         w.walker.FaceNow(t.transform.position);
         for (int i = 0; i < carried.Count; i++)
         {
@@ -1508,11 +1520,21 @@ public partial class CafeSim : MonoBehaviour   // باقي الكلاس: CafeSim
         // أقرب موظف صالة (منظّف أو نادل) للطاولة
         var c = staff.Where(s => s && (s.role == StaffRole.Cleaner || s.role == StaffRole.Waiter) && !s.onBreak)
                      .OrderBy(s => (s.transform.position - t.transform.position).sqrMagnitude).FirstOrDefault() ?? Staff(StaffRole.Cleaner, StaffRole.Waiter);
-        if (c) c.EnqueueUrgent(CleanTask(c, t));
+        if (!c || (cleanQueued.TryGetValue(t.id, out var at) && Time.unscaledTime - at < 90f)) return;   // في حدا رايح ينظفها
+        cleanQueued[t.id] = Time.unscaledTime;
+        c.EnqueueUrgent(CleanTaskOnce(c, t));
     }
 
     // صحون عالصينية + فوطة + رجوع الصحون للشباك (CafeSim.Life.cs)
     IEnumerator CleanTask(StaffAgent c, CafeTable t) => CleanTaskLife(c, t);
+
+    // طاولة وحدة = شغلة تنظيف وحدة بالطابور، مهما الوكيل ذكّر
+    readonly Dictionary<string, float> cleanQueued = new Dictionary<string, float>();   // (90 ث احتياط لو الشغلة انقطعت)
+    IEnumerator CleanTaskOnce(StaffAgent c, CafeTable t)
+    {
+        try { if (t && t.guests.Count(g => g && !g.leaving) == 0) yield return CleanTaskLife(c, t); }
+        finally { if (t) cleanQueued.Remove(t.id); }
+    }
 
     void Act_CleanSpill(CafeTable t) { var c = Staff(StaffRole.Cleaner, StaffRole.Waiter); c.Enqueue(SpillTask(c, t)); }
 

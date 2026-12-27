@@ -651,9 +651,13 @@ def _persist_on_shutdown():
     persist.save_now()
 judges_router.day.spills = Spills(judges_router.day)                 # spills: happen -> seen -> decided -> cleaned -> checked
 judges_router.day.vision_table = lambda t: vision_router.hub.tables.last.get(t) if vision_router.hub.vision_live() else None      # cameras, not timers, say when a table is clean
+_VISION_HOLD_S = float(os.getenv("CAFE_VISION_HOLD_S", "90"))
 judges_router.day.vision_covers = lambda t: vision_router.hub.vision_live() and t in vision_router.hub.tables.best \
-    and t in vision_router.hub.tables.last and time.time() - vision_router.hub.tables.last[t].get("ts", 0) <= 15
-# (Unity's own table list fills what the cameras don't see, or no longer see: a slow/stale camera hands the table back)
+    and t in vision_router.hub.tables.last and time.time() - vision_router.hub.tables.last[t].get("ts", 0) <= _VISION_HOLD_S
+# (Unity's own table list fills what the cameras don't see, or no longer see: a stopped camera stream hands the table back.)
+# The 12 cameras are read in turn, so one table is seen every 20-40 s. With a 15 s window the table went back and forth
+# between the camera and the scene every few seconds: guests "arrived" and "left" again, and the agent sent the
+# same cleaning job over and over. A camera's verdict now holds until the next camera look (or 90 s).
 vision_router.hub.tables.scene = lambda: judges_router.day.scene
 vision_router.hub.yolo.paused = lambda: bool(judges_router.skip.get("running"))
 # per-staff counters come from the cameras: the system says what happened, YOLO (uniform classes) says who did it

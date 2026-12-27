@@ -113,6 +113,7 @@ public class CafeTable : MonoBehaviour
 
     void Update()
     {
+        guests.RemoveAll(g => !g);                                // زبون انمسح (طلع): ما يضل محسوب عالطاولة
         if (!ledMat) return;
         float t = Time.unscaledTime, k = lampPattern switch
         {
@@ -145,6 +146,19 @@ public class CafeTable : MonoBehaviour
         if (p) { var d = p.position - transform.position; d.y = 0; return d.sqrMagnitude > 1e-4f ? d.normalized : transform.forward; }
         float ang = (360f / Mathf.Max(1, seats)) * i;
         return transform.rotation * (Quaternion.Euler(0, ang, 0) * Vector3.forward);
+    }
+
+    /// وين يطلّع الزبون القاعد على الكرسي i: لنص الطاولة الدايرية، وبالطاولة الطويلة لقدّام (عمودي على الطرف اللي قاعد عنده)
+    public Vector3 FacingFrom(int i)
+    {
+        var d = transform.position - SeatPos(i); d.y = 0;
+        float mx = 0.01f, mz = 0.01f;                               // نص طول/عرض الطاولة من أماكن كراسيها
+        for (int k = 0; k < SeatCount; k++) { var q = transform.InverseTransformPoint(SeatPos(k)); mx = Mathf.Max(mx, Mathf.Abs(q.x)); mz = Mathf.Max(mz, Mathf.Abs(q.z)); }
+        var l = -transform.InverseTransformPoint(SeatPos(i)); l.y = 0;
+        bool longTable = mx > 1.4f * mz || mz > 1.4f * mx;
+        if (longTable) { if (Mathf.Abs(l.x) / mx > Mathf.Abs(l.z) / mz) l.z = 0; else l.x = 0; }
+        var w = transform.TransformDirection(l); w.y = 0;
+        return w.sqrMagnitude > 1e-4f ? w.normalized : d.normalized;
     }
 
     public Vector3 SeatPos(int i) { var p = Point(i); return p ? p.position : transform.position + Dir(i) * seatRadius; }
