@@ -591,6 +591,9 @@
 
   // ---------- session ----------
   function gate(text) {
+    Api.qrMenu().then((d) => {          // which table this person may open now can change (sat down, left)
+      $("demo-tables").innerHTML = (d.tap_tables || []).map((t) => `<a class="ghost" style="display:inline-flex;align-items:center;text-decoration:none" href="/nfc/demo/${t}">📶 ${t}</a>`).join("");
+    }).catch(() => {});
     stopPolling(); $("service").hidden = true; $("loyalty").hidden = true;
     $("err-text").textContent = text;
     show("v-error");
@@ -651,7 +654,7 @@
       show("v-error"); return;
     }
     $("demo-box").hidden = !data.nfc_demo;
-    $("demo-tables").innerHTML = data.tables.map((t) => `<a class="ghost" style="display:inline-flex;align-items:center;text-decoration:none" href="/nfc/demo/${t}">📶 ${t}</a>`).join("");
+    $("demo-tables").innerHTML = (data.tap_tables || data.tables).map((t) => `<a class="ghost" style="display:inline-flex;align-items:center;text-decoration:none" href="/nfc/demo/${t}">📶 ${t}</a>`).join("");
     if (hash === "#bad") return gate("هالبطاقة مش معروفة. اطلب المساعدة من الموظف.");
     if (saved?.token) {
       Api.setSession(saved.token);
@@ -661,7 +664,7 @@
       } catch { Api.setSession(""); }
     }
     TABLE = saved?.table || "";
-    if (!data.tables.includes(TABLE)) return gate("المس بتلفونك بطاقة NFC الموجودة على طاولتك عشان تطلب.");
+    if (!(data.order_tables || data.tables).includes(TABLE)) return gate("المس بتلفونك بطاقة NFC الموجودة على طاولتك عشان تطلب.");
     $("tname").textContent = TABLE; $("tbadge").hidden = false;
     $("service").hidden = !live;
     menu = data.items; options = data.options || {}; renderCats();

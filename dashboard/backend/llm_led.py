@@ -104,6 +104,8 @@ Examples:
   "كم المبيعات اليوم؟" -> valid false, answers ["sales_jod"].
   "اذا شفت 4 زباين دخلوا سوا ضوي الضو لمدة 4 ثواني" -> op ">=", n 4, target "event_group_arrived", seconds_true 4.
   "if there is a dog" -> valid false, untracked "dog".
+  "ومّض الليد اذا في صنف نفد من المخزون" / "if anything runs out of stock" (no ingredient named) -> op ">=", n 1, target "stock_out", blink_true 3.
+  Blink / ومّض with no number of times -> 3 blinks (blink_true, or blink_false when it is said about "otherwise" / غير هيك).
   "turn on the LED" with no condition at all -> op "always".  "turn off the LED" with no condition -> op "never".
   One ingredient "running low" -> its own stock_ value with op "<" and the low limit from the list; "ran out" -> op "==" n 0. Match names loosely: "milk"/"حليب" -> stock_milk_full_fat, "coffee" -> the main coffee beans. Never stock_low for one ingredient.
   "how is the cafe?" -> valid false, asks_status true.
@@ -162,6 +164,7 @@ def ask_gemini(text, facts=None):
 OFFLINE_FACTS = [("event_group_arrived", r"(?:دخل|دخلو|دخلوا|فات|فاتو|فاتوا)\b|come in|comes in|enter|arrive"),
                  ("tables_empty", r"empty table|free table|طاول\S* (?:فاضي|فارغ)|طاول\S* ما علي"), ("tables_dirty", r"dirty table|تنظيف|وسخ"),
                  ("tables_busy", r"(?:busy|occupied) table|طاول\S* مشغول"), ("cars_parked", r"\bcars?\b|سيار"),
+                 ("stock_out", r"نفد|نفذ|خلص|out of stock|ran out|runs out"),
                  ("orders_today", r"\borders?\b|طلبات"), ("sales_jod", r"\bsales\b|مبيعات")]
 
 
@@ -180,6 +183,12 @@ def offline_parse(text):
     if re.search(r"blink|flash|times|once|twice|وم[ضي]|مرات|مرة|مره|مرتين", t):
         blinks = [int(m.group(1)) if m.group(1) else 2 if m.group(0) in ("twice", "مرتين") else 1 for m in re.finditer(times, t)]
         t = re.sub(times, " ", t)
+    head, _, tail = re.split(r"(غير هيك|والا|وإلا|otherwise|\belse\b)", t, maxsplit=1) if re.search(r"غير هيك|والا|وإلا|otherwise|\belse\b", t) else (t, "", "")
+    flash = r"وم[ّ]?ض|يومض|blink|flash"
+    if not blinks and re.search(flash, t):                  # "blink" with no number: 3 times
+        blinks = [3 if re.search(flash, head) else None, 3 if re.search(flash, tail) else None]
+    if tail:
+        t = head + " "                                      # the condition is in the first part
     thing = next((k for k, rx in OFFLINE_FACTS if re.search(rx, t)), None)
     nums = [int(x) for x in re.findall(r"\d+", t)]
     if thing and not nums and re.search(r"\bif\b|\bwhen\b|اذا|إذا|لما", t):
@@ -388,6 +397,10 @@ class LlmLed:
             raw, source = offline_parse(text), f"offline parser ({str(e)[:60]})"
         raw = raw if isinstance(raw, dict) else {}
         rule = clean_rule(raw, cat)
+        # "an item ran out" is one or more items, never zero (the model mixes it up with "milk ran out" = 0 left)
+        if rule and rule["target"] in ("stock_out", "stock_low") and rule["op"] == "==" and rule["n"] == 0 \
+                and not re.search(r"\b(?:no|nothing|none|zero)\b|ما في|مافي|ما فيه|ولا |صفر|(?<!\d)0(?!\d)|ما نفد|ما خلص", text.lower()):
+            rule.update(op=">=", n=1, explain=f"ON when {rule['target']} >= 1")
         facts = self._read_facts([raw.get("target"), *(raw.get("answers") or [])])
         with self.lock:
             self.catalog, self.facts, self._facts_at = cat, facts, time.time()

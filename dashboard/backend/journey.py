@@ -69,6 +69,11 @@ def make_journey_router(data, judges_router, pantry=None, recommend=None):
             raise HTTPException(404, "رحلة مش موجودة")
         return j
 
+    def seat():
+        j = J.get(day.journey_live or "")
+        return j["table"] if j and j["step"] in ("sit", "nfc", "order", "served") else None
+    day.journey_seat = seat
+
     async def unity(j, action, **kw):
         await hub.to_unity({"type": "journey", "action": action, "journey_id": j["id"], "persona": j["persona"]["id"],
                             "guests": j["persona"].get("guests", 1), "table": j.get("table"), "command_id": day.cmd_id, **kw})
@@ -149,6 +154,7 @@ def make_journey_router(data, judges_router, pantry=None, recommend=None):
             j["forget"] = body.forget
             await unity(j, "leave", forget=body.forget)
             table = j["table"]
+            j["step"] = "after"                  # from here on the table is free to be emptied
             day.parties.pop(table, None)
             day.ev("guest_left", table, camera="table_cam")
             if body.forget:
@@ -156,7 +162,6 @@ def make_journey_router(data, judges_router, pantry=None, recommend=None):
                     await asyncio.sleep(1.5)
                     day.ev("item_left_behind", table, object=body.forget, conf=0.86, camera="table_cam")
                 asyncio.ensure_future(later())
-            j["step"] = "after"
             j["left_at"] = datetime.now().isoformat(timespec="seconds")
             if day.journey_live == jid:
                 day.journey_live = None

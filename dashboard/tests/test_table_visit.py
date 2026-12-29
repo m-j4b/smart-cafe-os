@@ -85,3 +85,32 @@ def test_a_spill_the_scene_does_not_have_is_ignored():
     assert run(1033, 20) == []                                    # cleaned: no second alert from old pictures
     tv = _vision()                                                # no 3D café connected: the camera decides alone
     assert _run(tv, "Occupied", 1000, 10, puddle)[0][1] == "Spill Alert"
+
+
+def test_a_spill_stays_open_until_the_scene_has_it_cleaned():
+    import asyncio
+    import time
+    from backend.spills import Spills
+
+    class Day:
+        clock, scene, later_calls, done = 600.0, {"T1": ("Spill Alert", 0, time.time())}, [], []
+
+        def later(self, *a):
+            self.later_calls.append(a)
+    d = Day()
+    sp = Spills(d)
+
+    async def finish(s, by):
+        d.done.append(s["id"])
+    sp._finish = finish
+    d.vision_live = lambda: False
+    sp.items["SP-1"] = {"id": "SP-1", "table": "T1", "status": "handling", "staff": "H1", "handled_ts": time.time()}
+    asyncio.run(sp._clean_done("SP-1"))
+    assert not d.done and d.later_calls                              # still mopping in the 3D café
+    d.scene["T1"] = ("Occupied", 2, time.time())
+    asyncio.run(sp._clean_done("SP-1"))
+    assert d.done == ["SP-1"]
+    d.scene["T1"] = ("Spill Alert", 0, time.time())
+    sp.items["SP-1"]["handled_ts"] -= 100                            # but it never waits forever
+    asyncio.run(sp._clean_done("SP-1"))
+    assert len(d.done) == 2

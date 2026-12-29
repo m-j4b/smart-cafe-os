@@ -25,6 +25,7 @@ from datetime import datetime
 from pathlib import Path
 
 MAX_SESSIONS_PER_TABLE = 20
+VIRTUAL_TABLE = "T15"             # test orders: not in the café, no simulated guest can take it
 
 
 class TableTags:
@@ -56,6 +57,8 @@ class Sessions:
         self.ttl = float(hours or os.getenv("SESSION_HOURS", "3")) * 3600
         self._by_token: dict[str, dict] = {}
         self._lock = threading.Lock()
+        self.seat = lambda: None             # the table where the "try it yourself" guest sits now
+        self.simulated = lambda: False       # a simulated day runs: its guests take and leave the real tables
         self.keep = lambda: set()            # tables whose session must stay (a judge's guest still sitting there)
 
     def create(self, table_id, via="nfc"):
@@ -78,6 +81,22 @@ class Sessions:
     def get(self, token):
         s = self._by_token.get(token or "")
         return s if s and s["expires"] > time.time() else None
+
+    def target(self, table_id):
+        """The table a tap opens. While the simulation runs, its guests come and go at T1-T14 and would end the
+        session of a person ordering there: that person gets the virtual T15. In "try it yourself" the person
+        really sits at a table, so every tap opens that one."""
+        if table_id in self.keep():
+            return table_id
+        return self.seat() or (VIRTUAL_TABLE if self.simulated() else table_id)
+
+    def move(self, old, new):
+        """The waiter moved the guest: the open session goes with them."""
+        with self._lock:
+            for s in self._by_token.values():
+                if s["table_id"] == old:
+                    s["table_id"] = new
+                    s.setdefault("was", []).append(old)
 
     def end_table(self, table_id):
         with self._lock:

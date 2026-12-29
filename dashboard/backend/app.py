@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import persist
+from . import persist, menu_match
 persist.restore()          # history (books, reports, stock, footfall...) back from the database BEFORE anything reads data/
 persist.start()
 
@@ -29,7 +29,7 @@ from .decisions import DecisionLog
 from .events import EventBus
 from .guest import demo_on, make_guest_router, qr_svg, require_session
 from .loyalty import Loyalty
-from .nfc import Sessions, TableTags
+from .nfc import Sessions, TableTags, VIRTUAL_TABLE
 from .inventory import LostFound, Procurement, inventory_view, make_inventory_router
 from .judges import make_judges_router
 from .kpis import build_kpis
@@ -54,6 +54,7 @@ decisions = DecisionLog(Path(__file__).resolve().parents[1] / "data" / "decision
 procurement = Procurement(data, decisions)               # purchase-order drafts -> manager -> supplier
 pantry = Pantry(data)                                    # real stock: ingredients, recipes, suppliers (cafe_inventory.xlsx)
 procurement.pantry = pantry
+procurement.load_open()
 from .modifiers import Modifiers, PREFS as MOD_PREFS
 modifiers = Modifiers(data, pantry)                      # size, milk, extras, "without ..." on the digital menu
 if hasattr(data, "price_line"):
@@ -334,7 +335,8 @@ def qr_menu():
     """Guest-safe menu (no cost or margin) plus the valid table ids."""
     menu = _call(data.get_menu)
     items = [{k: m.get(k) for k in GUEST_MENU_FIELDS} for m in menu]
-    return {"tables": _table_ids(), "prep_statuses": PREP_STATUSES, "items": items, "nfc_demo": demo_on(),
+    return {"tables": _table_ids(), "order_tables": _table_ids() + [VIRTUAL_TABLE],
+            "tap_tables": [sessions.seat() or VIRTUAL_TABLE], "prep_statuses": PREP_STATUSES, "items": items, "nfc_demo": demo_on(),
             "options": modifiers.menu_options(menu), "prefs": MOD_PREFS}
 
 
@@ -369,7 +371,8 @@ def qr_chat(body: MenuChat):
     fact = cafe_info.answer(body.message)
     q, items = menu_chat.suggest(body.message, menu, modifiers.menu_options(menu), blocked, popular,
                                  price_line=modifiers.price_line)
-    menu_ask = any(q[k] for k in ("want", "cat", "temp", "avoid", "pref") if k in q)
+    menu_ask = any(q[k] for k in ("want", "cat", "temp", "avoid", "pref", "sold_out") if k in q) \
+        or bool(menu_match.find(body.message, menu)["items"])
     brief = [f"{m.get('name_ar') or m['name_en']} ({float(m.get('price_jod') or 0):.2f})" for m in menu
              if m.get("stock_qty", 0) >= 1 and m["item_code"] not in blocked and not str(m["item_code"]).startswith("water_")]
     if fact and not menu_ask:                      # a question about the café itself (hours, peak, wifi, booking...)
@@ -380,6 +383,19 @@ def qr_chat(body: MenuChat):
         return {"reply": reply, "items": [], "understood": {"talk": [talk]}}
     reply = menu_chat.llm_reply(body.message, items, q, cafe_info.facts(), hist, brief) or menu_chat.own_reply(q, items)
     return {"reply": reply, "items": items, "understood": {k: sorted(v) for k, v in q.items() if v}}
+
+
+class SpokenText(BaseModel):
+    texts: list[str] = Field(min_length=1, max_length=6)       # what the browser heard: its best guesses, best first
+
+
+@app.post("/api/qr/find")
+def qr_find(body: SpokenText):
+    """The products a guest named out loud (audio menu). The first guess that names a product wins."""
+    menu = _call(data.get_menu)
+    found = [(t, menu_match.find(t[:300], menu)) for t in body.texts]
+    text, best = next((f for f in found if f[1]["items"]), None) or next((f for f in found if f[1]["options"]), found[0])
+    return {"text": text, **best}
 
 
 @app.post("/api/qr/price")
@@ -398,11 +414,13 @@ def qr_price(body: Price):
 MAX_PENDING_PER_SESSION = 3
 
 
-def _empty_table_hold(table_id):
+def _empty_table_hold(table_id, away=False):
     """A copied tag link can be opened from anywhere, so ask the cameras: nobody at the table and no
     order of this visit already accepted there -> a person checks before the kitchen starts."""
     if os.getenv("NFC_PRESENCE_CHECK", "1") == "0":
         return []
+    if table_id == VIRTUAL_TABLE:                # not in the café: only the "link used from outside" demo is held
+        return [{"type": "empty_table", "message": "Order link used away from the table (possible fake order)"}] if away else []
     t = next(t for t in _call(data.get_tables) if t["table_id"] == table_id)
     confirmed = any(o["status"] == "approved" and o["order_id"] not in desk.closed_orders
                     for o in _call(data.get_orders, table_id, True))
@@ -437,7 +455,7 @@ def qr_order(body: QrOrder, request: Request):
     if len(pending) >= MAX_PENDING_PER_SESSION:
         raise HTTPException(429, "عندك طلبات بانتظار التأكيد. استنى الكاشير يأكدها أول.")
     res = _call(data.create_order, table_id, [i.model_dump() for i in body.items], 0.0,
-                [a for a in body.allergies if a], None, body.note.strip(), "qr", "", _empty_table_hold(table_id))
+                [a for a in body.allergies if a], None, body.note.strip(), "qr", "", _empty_table_hold(table_id, s.get("away")))
     order_id = res["order"]["order_id"]
     s["order_ids"].append(order_id)
     judges_router.day.human_orders.add(order_id)     # a real person ordered: if it is held, only a human decides
@@ -581,6 +599,8 @@ vision_router = make_vision_router(unity_fallback=judges_router.hub.to_unity, da
                                    on_table=judges_router.on_vision_table,
                                    protected=lambda: judges_router.day.journey_tables())
 sessions.keep = lambda: judges_router.day.journey_tables()
+sessions.seat = lambda: judges_router.day.journey_seat() if judges_router.day.running else None
+sessions.simulated = lambda: judges_router.day.running
 app.include_router(vision_router)
 judges_router.day.vision_live = vision_router.hub.vision_live
 from .spills import Spills  # noqa: E402
@@ -1013,6 +1033,7 @@ from .seating import SeatingDesk  # noqa: E402
 seating = SeatingDesk(judges_router.day, data, judges_router.hub.to_unity, judges_router.day.react)
 shift.seating = seating
 journey_router.attach_seating(seating)
+seating.on_move.append(sessions.move)
 
 
 class SeatAnswer(BaseModel):

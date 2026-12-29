@@ -124,6 +124,7 @@ window.StockRoom = (() => {
           <div class="sr-btns"><b>${esc(p.po_id)}</b><span class="sr-tag ${kc}">${k}</span><span class="sr-tag ${sc}">${st}</span></div>
           <div>${esc(p.supplier)} · ${p.status === "delivered" ? "وصلت" : `التوصيل ${esc(p.eta_label || "-")}`} · <b>${p.total_cost_jod.toFixed(2)} JOD</b>${p.fee_jod ? ` (منها رسوم مندوب ${p.fee_jod})` : ""}</div>
           <div class="sr-small">${p.items.map((l) => `${esc(l.name_ar || l.name_en)} ${esc(l.qty_label || l.qty)}`).join(" · ")}</div>
+          ${p.approved_by && p.status !== "draft" ? `<div class="sr-small">✍️ وافق: <b>${esc(p.approved_by === "manager" ? "المدير" : p.approved_by)}</b>${p.decision_note ? ` · ${esc(p.decision_note)}` : ""}</div>` : ""}
           ${p.status === "draft" && p.reason_lines?.length ? `<ul>${p.reason_lines.slice(0, 4).map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
           ${p.status === "draft" ? `<div class="sr-btns"><button class="yes" data-ok="${esc(p.po_id)}">✓ موافقة</button><button data-no="${esc(p.po_id)}">✗ رفض</button></div>` : ""}
         </div>`;

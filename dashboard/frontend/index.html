@@ -21,9 +21,10 @@
       <span class="pill day-pill" id="day-pill" hidden title="الوقت في الكافيه"></span>
       <span class="muted" id="last-refresh" hidden>—</span>
       <button class="btn approve" id="hdr-day" type="button" title="يبدأ يوم عمل جديد بالكافيه (السيرفر و Unity مع بعض)">▶️ ابدأ اليوم</button>
+      <span id="speed-slot"></span>
       <button class="btn ghost" id="hdr-skip" type="button" title="الوكيل بيشغّل الكافيه 10 أيام عمل كاملة بسرعة وبيحفظ كل إشي بالتقارير">⏩ تخطي 10 أيام</button>
       <a class="btn ghost" href="/sim/" target="_blank" title="الكافيه ثلاثي الأبعاد بالمتصفح، مربوط بنفس الوكيل" style="display:inline-flex;align-items:center;text-decoration:none">🎮 المحاكاة ثلاثية الأبعاد</a>
-      <a class="btn ghost" href="/nfc/demo/T1" target="_blank" style="display:inline-flex;align-items:center;text-decoration:none">📱 منيو الطاولة</a>
+      <a class="btn ghost" href="/nfc/demo/T15" target="_blank" style="display:inline-flex;align-items:center;text-decoration:none">📱 منيو الطاولة</a>
       <a class="btn ghost" href="/cashier" target="_blank" style="display:inline-flex;align-items:center;text-decoration:none">🧾 شاشة الكاشير</a>
       <a class="btn ghost" href="/board" target="_blank" style="display:inline-flex;align-items:center;text-decoration:none">📺 شاشة الاستلام</a>
       <a class="btn ghost" href="/report" target="_blank" style="display:inline-flex;align-items:center;text-decoration:none">📄 تقرير اليوم</a>
@@ -299,13 +300,13 @@
   <script>AgentConsole.mount(document.getElementById("agentconsole"));</script>
   <script src="/static/voice.js?v=1"></script>
   <script>Voice.mount(document.getElementById("voice"));</script>
-  <script src="/static/ops.js?v=10"></script>
+  <script src="/static/ops.js?v=11"></script>
   <script src="/static/journey.js?v=6"></script>
   <script src="/static/lamps.js?v=4"></script>
   <script>TableLamps.mount(document.getElementById("lamps"));</script>
   <script>Journey.mount(document.getElementById("journey"));</script>
   <script>LiveOps.mountKpis(document.getElementById("livekpis")); LiveOps.mountJudge(document.getElementById("judgectl")); LiveOps.mountHost(document.getElementById("hostpanel"));</script>
-  <script src="/static/stock.js?v=3"></script>
+  <script src="/static/stock.js?v=4"></script>
   <script src="/static/books.js?v=1"></script>
   <script>Books.mount(document.getElementById("books"));</script>
   <script>StockRoom.mount(document.getElementById("stockroom"));</script>
@@ -352,5 +353,6 @@
   })();
   </script>
   <script src="/static/simdock.js?v=2"></script>
+<script src="/static/speed.js?v=1"></script>
 </body>
 </html>

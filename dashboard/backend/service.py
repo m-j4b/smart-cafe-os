@@ -62,7 +62,7 @@ class StaffDesk:
             pass
 
     def _tables(self):
-        return [t["table_id"] for t in self.data.get_tables()]
+        return [t["table_id"] for t in self.data.get_tables()] + ["T15"]      # T15: test orders, not on the floor
 
     def open_alert(self, kind, table_id, reason="", by="guest", extra=None):
         """Opens a card. One open card per table and kind: repeated taps return the same card."""
@@ -109,6 +109,12 @@ class StaffDesk:
     def list(self, status="open"):
         out = [a for a in self.alerts.values() if status in ("all", None) or a["status"] == status]
         return sorted(out, key=lambda a: a["created_at"], reverse=True)[:100]
+
+    def close_served(self, table_id):
+        """T15, a new test guest: what the last one already got is not on this bill."""
+        for o in self.data.get_orders(table_id, include_done=True):
+            if o.get("prep_status") == "picked_up":
+                self.closed_orders.add(o["order_id"])
 
     def close_table(self, table_id):
         """Guests left: everything on the table is closed (used by the simulation)."""

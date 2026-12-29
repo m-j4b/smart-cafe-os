@@ -8,7 +8,7 @@ group paged to this table) and open service problems, picks the most urgent stat
   * the dashboard (floor map + lamp strip): GET /api/lamps
 The table pager tells a waiting group "your table is the one with the blinking blue lamp".
 
-Env: CAFE_ARDUINO_PORT (e.g. COM5 or /dev/ttyUSB0), CAFE_ARDUINO_BAUD (default 115200). pyserial is optional.
+Env: CAFE_ARDUINO_PORT (e.g. COM5 or /dev/ttyUSB0, or "auto" = find the board by its USB chip), CAFE_ARDUINO_BAUD (default 115200). pyserial is optional.
 """
 import os
 import threading
@@ -59,6 +59,18 @@ def legend():
     return [{"state": k, "color_ar": c, "ar": f"{c}: {txt}", "hex": screen_hex(k), "pattern": "solid"} for k, c, txt in GROUPS]
 
 
+BOARD_CHIPS = {0x1A86: 0, 0x2341: 1, 0x2A03: 1, 0x0403: 2, 0x10C4: 2}     # CH340 (ours), Arduino, FTDI, CP210x
+
+
+def find_board(ports=None):
+    """The COM port of the plugged-in board, or "" - the number differs from one laptop (and USB socket) to another."""
+    if ports is None:
+        from serial.tools import list_ports  # pyserial
+        ports = list_ports.comports()
+    found = sorted((BOARD_CHIPS[p.vid], p.device) for p in ports if p.vid in BOARD_CHIPS)
+    return found[0][1] if found else ""
+
+
 class Arduino:
     """Keeps one serial line open; reconnects; never blocks the café if the board is missing."""
 
@@ -80,7 +92,10 @@ class Arduino:
         self.next_try = time.time() + 5
         try:
             import serial  # pyserial
-            self.ser = serial.Serial(self.port, self.baud, timeout=0.2)
+            port = find_board() if self.port.lower() == "auto" else self.port
+            if not port:
+                raise OSError("no Arduino found on USB")
+            self.ser = serial.Serial(port, self.baud, timeout=0.2)
             time.sleep(2)                          # the board resets when the port opens
             self.hello = (self.ser.readline() or b"").decode(errors="ignore").strip()
             self.error, self.fresh = "", True

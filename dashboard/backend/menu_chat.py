@@ -11,6 +11,7 @@ import json
 import os
 import re
 
+from . import menu_match
 from .voice import _post_json, chat_provider
 
 # word -> (kind, value). kind: want (taste/ingredient), temp, cat, avoid (allergen), pref
@@ -93,11 +94,19 @@ def _text(m):
 def suggest(text, menu, options, blocked=(), popular=None, limit=4, price_line=None):
     """-> (query, [{item_code, name_ar, price_jod, reason_ar, mods:[...]}])"""
     q = understand(text)
+    # the guest named products ("بدي لاتيه"): answer about those, not about the most popular ones
+    named = [i["item_code"] for i in menu_match.find(text, menu)["items"]]
+    gone = [m for m in menu if m["item_code"] in named and (m.get("stock_status") == "OUT" or m["item_code"] in blocked)]
+    left = [c for c in named if c not in [m["item_code"] for m in gone]]
+    q["sold_out"] = {m.get("name_ar") or m["name_en"] for m in gone}
+    near = {m.get("category_en") for m in gone}
     popular = popular or {}
     out = []
     for m in menu:
         code = m["item_code"]
-        if m.get("stock_status") == "OUT" or code in blocked or code.startswith("water_"):
+        if m.get("stock_status") == "OUT" or code in blocked or (code.startswith("water_") and code not in named):
+            continue
+        if (left and code not in left) or (gone and not left and m.get("category_en") not in near):
             continue
         txt, cat, temp = _text(m), m.get("category_en"), m.get("temp")
         groups = (options.get(code) or {}).get("groups", [])
@@ -114,6 +123,8 @@ def suggest(text, menu, options, blocked=(), popular=None, limit=4, price_line=N
                     score += 1.6
                     why.append(f"بنضيفلك {ex['label_ar']}")
                     mods.append(f"extra:{ex['id']}")
+        if named:
+            score += 20
         if q["want"] and score == 0:
             continue
         if "sweet" in q["cat"]:
@@ -183,7 +194,7 @@ def suggest(text, menu, options, blocked=(), popular=None, limit=4, price_line=N
                     "score": round(score, 2), "reason_ar": "، ".join(dict.fromkeys(why)) or _why_default(m),
                     "mods": list(dict.fromkeys(mods)), "prep": f"{m.get('prep_min')}-{m.get('prep_max')} د"})
     out.sort(key=lambda x: -x["score"])
-    if not q["cat"]:                      # a mix of drinks and food unless the guest asked for one kind
+    if not q["cat"] and not named:        # a mix of drinks and food unless the guest asked for one kind
         menu_cat = {m["item_code"]: m.get("category_en") for m in menu}
         drinks = [o for o in out if menu_cat[o["item_code"]] not in FOOD_CATS]
         food = [o for o in out if menu_cat[o["item_code"]] in FOOD_CATS]
@@ -213,7 +224,9 @@ def own_reply(q, items):
             return "للأسف ما لقيت صنف بيناسب طلبك مع الحساسية اللي ذكرتها. الموظف بقدر يساعدك أكثر، اضغط «استدعاء النادل»."
         return "ما لقيت إشي بيطابق طلبك بالمنيو حالياً. جرّب تحكيلي بطريقة ثانية، مثلاً: «بدي إشي بارد بالفراولة»."
     head = "أكيد! "
-    if q["want"]:
+    if q.get("sold_out"):
+        head = "للأسف " + " و".join(sorted(q["sold_out"])) + " نافد هلأ. هاي أقرب بدائل:"
+    elif q["want"]:
         head += "هدول الأصناف فيها " + " و".join(WANT_AR[w] for w in q["want"]) + ":"
     elif q["cat"] or q["temp"]:
         head += "هاي اختياراتي إلك:"
@@ -270,6 +283,7 @@ CHAT_SYSTEM = ("إنت مساعد منيو ودود بكافيه بالأردن�
                "بتكمّل المحادثة حسب «المحادثة_السابقة». بتقترح بس من «المقترح» أو «المنيو_المتوفر» وبنفس الأسماء والأسعار، "
                "وما بتخترع أصناف ولا أسعار ولا مكونات ولا معلومات عن الكافيه مش مكتوبة. احترم «حساسية_الزبون» دايماً. "
                "إذا السؤال عن الكافيه (دوام، حجز، واي فاي...) جاوب من «معلومات_الكافيه». "
+               "إذا في أصناف بـ«طلبها_وهي_نافدة» احكيله إنها نافدة هلأ واقترح من «المقترح». "
                "إذا ما في إشي بيناسب قول هيك بلطف واقترح بديل قريب. لا تكتب قوائم طويلة: جملة أو جملتين وبالكثير 3 أصناف. "
                "بطاقات الأصناف المقترحة بتطلع للزبون تحت ردك مع زر «أضف»، فلا تعيد كل التفاصيل.")
 
@@ -277,6 +291,7 @@ CHAT_SYSTEM = ("إنت مساعد منيو ودود بكافيه بالأردن�
 def llm_reply(message, items, q, facts=None, history=None, menu_brief=None):
     ctx = json.dumps({"المقترح": [{k: i[k] for k in ("name_ar", "price_jod", "reason_ar")} for i in items],
                       "حساسية_الزبون": sorted(q["avoid"]),
+                      "طلبها_وهي_نافدة": sorted(q.get("sold_out") or []),
                       "المنيو_المتوفر": (menu_brief or [])[:70],
                       "معلومات_الكافيه": [f["ar"] for f in (facts or [])],
                       "المحادثة_السابقة": (history or [])[-8:]}, ensure_ascii=False)

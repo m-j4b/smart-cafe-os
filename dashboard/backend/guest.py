@@ -23,6 +23,7 @@ from fastapi.responses import RedirectResponse, Response
 from pydantic import BaseModel, Field
 
 from .adapters import NotSupported
+from .nfc import VIRTUAL_TABLE
 
 LOCAL = ("127.0.0.1", "::1", "testclient")
 
@@ -48,7 +49,7 @@ def require_session(sessions, request: Request, table_id=None):
     s = sessions.get(request.headers.get("X-Table-Session"))
     if not s:
         raise HTTPException(401, "انتهت جلسة الطاولة. المس بطاقة NFC على طاولتك من جديد.")
-    if table_id and table_id.strip().upper() != s["table_id"]:
+    if table_id and table_id.strip().upper() not in [s["table_id"], *s.get("was", [])]:
         raise HTTPException(403, "هذه الجلسة لطاولة أخرى")
     return s
 
@@ -65,8 +66,13 @@ def make_guest_router(data, tags, sessions, desk, loyalty) -> APIRouter:
     def settle():
         loyalty.settle(data.get_orders(include_done=True))
 
-    def start(table_id, via):
+    def start(table_id, via, away=False):
+        if table_id == VIRTUAL_TABLE:
+            desk.close_served(table_id)
+            if hasattr(data, "fresh_virtual_table"):
+                data.fresh_virtual_table()
         s = sessions.create(table_id, via)
+        s["away"] = away
         try:
             data.log_event("NFC_SCAN", table_id=table_id, via=via)
         except NotSupported:
@@ -76,16 +82,21 @@ def make_guest_router(data, tags, sessions, desk, loyalty) -> APIRouter:
 
     @r.get("/t/{code}")
     def tap(code: str):
-        table_id = tags.resolve(code, table_ids())
+        table_id = tags.resolve(code, table_ids() + [VIRTUAL_TABLE])
         if not table_id:
             return RedirectResponse("/order#bad", status_code=303)
-        return start(table_id, "nfc")
+        return start(sessions.target(table_id), "nfc")
 
     @r.get("/nfc/demo/{table_id}")
     def demo_tap(table_id: str, present: int = 1):
         if not demo_on():
             raise HTTPException(404, "Demo taps are off (NFC_DEMO=0)")
         table_id = table_id.upper()
+        if table_id not in table_ids() + [VIRTUAL_TABLE]:
+            raise HTTPException(404, f"Unknown table {table_id}")
+        table_id = sessions.target(table_id)
+        if table_id == VIRTUAL_TABLE:
+            return start(table_id, "demo", away=not present)
         t = next((x for x in data.get_tables() if x["table_id"] == table_id), None)
         if not t:
             raise HTTPException(404, f"Unknown table {table_id}")
@@ -166,7 +177,7 @@ def make_guest_router(data, tags, sessions, desk, loyalty) -> APIRouter:
     def table_qr(table_id: str, request: Request):
         staff_only(request)
         table_id = table_id.upper()
-        if table_id not in table_ids():
+        if table_id not in table_ids() + [VIRTUAL_TABLE]:
             raise HTTPException(404, f"Unknown table {table_id}")
         return qr_svg(tag_url(request, table_id))
 

@@ -154,15 +154,7 @@ class Pantry:
             self.batches = {}
             rng = random.Random(d.toordinal())
             for code, i in self.ing.items():
-                daily = self.daily_use(code, d)
-                s = self.suppliers.get(i["supplier"], {})
-                if s.get("standing"):                 # bakery: this morning's delivery is on the shelf
-                    qty = daily * (1 + self.bakery_buffer) * i["par_days"]
-                else:                                 # enough until the next delivery + safety, a little random
-                    nxt = self.next_slot(i["supplier"], d, OPEN_MIN, min_date=d + timedelta(days=s.get("lead_days", 1)))
-                    days = ((nxt[0] - d).days + 0.3) if nxt else i["par_days"]
-                    qty = daily * (days + i["safety_days"] * rng.uniform(1.0, 1.6))
-                qty = max(1, math.ceil(qty / i["pack"] - 1e-9)) * i["pack"]       # whole packs, at least one
+                qty = self.opening_qty(code, d, rng.uniform(1.0, 1.6))
                 left = max(1, min(i["shelf_days"], round(i["shelf_days"] * rng.uniform(0.5, 0.9))))
                 self.batches[code] = [{"qty": round(qty, 3), "expiry": (d + timedelta(days=left)).isoformat(),
                                        "received": d.isoformat()}]
@@ -171,6 +163,35 @@ class Pantry:
             if save:
                 self.save()
             self.sync_menu()
+
+    def opening_qty(self, code, d, spread=1.3):
+        """A comfortable shelf on date d, in whole packs: the bakery's day, or the next delivery + safety days."""
+        i, daily = self.ing[code], self.daily_use(code, d)
+        s = self.suppliers.get(i["supplier"], {})
+        if s.get("standing"):                 # bakery: this morning's delivery is on the shelf
+            qty = daily * (1 + self.bakery_buffer) * i["par_days"]
+        else:                                 # enough until the next delivery + safety
+            nxt = self.next_slot(i["supplier"], d, OPEN_MIN, min_date=d + timedelta(days=s.get("lead_days", 1)))
+            days = ((nxt[0] - d).days + 0.3) if nxt else i["par_days"]
+            qty = daily * min(days + i["safety_days"] * spread, max(days, i["shelf_days"]))
+        return max(1, math.ceil(qty / i["pack"] - 1e-9)) * i["pack"]
+
+    def top_up(self, note="تعبئة المخزون"):
+        """Bring every ingredient that is below its opening level back to it, and keep the history."""
+        with self.lock:
+            d, added = date.fromisoformat(self.today), {}
+            for code, i in self.ing.items():
+                gap = self.opening_qty(code, d) - self.on_hand(code, d)
+                if gap <= 0:
+                    continue
+                q = round(math.ceil(gap / i["pack"] - 1e-9) * i["pack"], 3)
+                self.batches.setdefault(code, []).append({"qty": q, "received": self.today, "expiry": (
+                    d + timedelta(days=i["shelf_days"])).isoformat()})
+                self._log("delivery", code, q, note)
+                added[code] = q
+            self.sync_menu()
+            self.save()
+            return added
 
     def _load_state(self):
         try:
@@ -239,12 +260,14 @@ class Pantry:
 
     def _per_guest_learned(self, code):
         days = [h for k, h in sorted(self.history.items())[-14:] if h.get("guests", 0) >= 10]
-        if len(days) >= 2:
-            g = sum(h["guests"] for h in days)
-            learned = sum(h["used"].get(code, 0) for h in days) / g
-            w = min(1.0, len(days) / 7)            # trust history more as it grows
-            return w * learned + (1 - w) * self._prior.get(code, 0)
-        return self._prior.get(code, 0)
+        prior = self._prior.get(code, 0)
+        if len(days) < 2:
+            return prior
+        # A day the shelf was empty shows no use, which is not "nobody wants it": learning from those days ordered
+        # less and less until the café ran dry. So the best third of the days counts, and never under the sales mix.
+        rates = sorted((h["used"].get(code, 0) / h["guests"] for h in days), reverse=True)
+        top = rates[:max(2, math.ceil(len(rates) / 3))]
+        return max(prior, sum(top) / len(top))
 
     def daily_use(self, code, d):
         return self.per_guest(code) * self.forecast_guests(d)
@@ -353,7 +376,8 @@ class Pantry:
         inc = inc if inc is not None else self.incoming(procurement)
         arrivals = sorted(inc.get(code, []))
         confirmed = [a for a in arrivals if a[5] != "draft"]
-        horizon = d + timedelta(days=max(2, int(i["safety_days"]) + 2))
+        near = min(i["safety_days"], 2)               # "low" is about the next days, however big the reserve is
+        horizon = d + timedelta(days=max(2, int(near) + 2))
         pr = self.project(code, inc, d, max(m, OPEN_MIN), horizon, CLOSE_MIN, drafts=False)
         runs_out = pr["runs_out"]
         nxt = self.next_slot(i["supplier"], d, m)
@@ -362,7 +386,7 @@ class Pantry:
             status = "OUT"
         elif runs_out and runs_out[0] == d and runs_out[1] < CLOSE_MIN:
             status = "CRITICAL"
-        elif runs_out and (runs_out[0] - d).days <= max(1, i["safety_days"]) and not arrivals \
+        elif runs_out and (runs_out[0] - d).days <= max(1, near) and not arrivals \
                 and not self.suppliers.get(i["supplier"], {}).get("standing"):     # bakery comes every morning
             status = "LOW"
         else:

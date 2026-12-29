@@ -16,6 +16,9 @@ from ..menu_loader import load_menu, load_modifiers, stock_status
 from ..vision import table_states
 
 
+VIRTUAL_TABLE = "T15"
+
+
 def _now():
     return datetime.now().isoformat(timespec="seconds")
 
@@ -75,6 +78,10 @@ class MockAdapter(DataAdapter):
                 self.set_prep_status(res["order"]["order_id"], demo["prep_status"])
         # parties already in the café at start: tables with guests or an order
         self.arrivals = sum(1 for t in self.tables.values() if t["guests"] > 0 or t.get("active_order_id"))
+        # T15 has no place in the café: test orders go there, so no simulated guest can take the table meanwhile.
+        # It can hold an order, but get_tables() leaves it out: no seating, cameras, counts, map or lamp.
+        self.tables[VIRTUAL_TABLE] = {"table_id": VIRTUAL_TABLE, "seats": 1, "state": "Occupied", "guests": 0,
+                                      "declared_allergies": [], "active_order_id": None, "state_since": self.started_at}
 
     def _rebase_seed_times(self):
         """Seed orders carry a fixed date; move them to just before now (same spacing) so
@@ -268,9 +275,16 @@ class MockAdapter(DataAdapter):
         return self._schema
 
     # ---------- tables ----------
-    def get_tables(self):
+    def fresh_virtual_table(self):
+        """A new test guest at T15: nothing declared by the one before."""
+        with self._lock:
+            self.tables[VIRTUAL_TABLE]["declared_allergies"] = []
+
+    def get_tables(self, virtual=False):
         out = []
         for t in self.tables.values():
+            if t["table_id"] == VIRTUAL_TABLE and not virtual:
+                continue
             order = self._order_view(t["active_order_id"]) if t.get("active_order_id") else None
             order_allergens = sorted({a for l in (order["items"] if order else []) for a in l["allergens"]})
             declared = t.get("declared_allergies", [])
@@ -291,7 +305,7 @@ class MockAdapter(DataAdapter):
         return out
 
     def get_table(self, table_id):
-        t = next((x for x in self.get_tables() if x["table_id"] == table_id), None)
+        t = next((x for x in self.get_tables(virtual=True) if x["table_id"] == table_id), None)
         if t is None:
             raise KeyError(table_id)
         return t
@@ -392,7 +406,7 @@ class MockAdapter(DataAdapter):
             if state == "Clean":
                 t.pop("left_behind", None)
             self._set_state(t, state, log_same=True, **({} if by == "staff" else {"by": by}))
-        return next(x for x in self.get_tables() if x["table_id"] == table_id)
+        return self.get_table(table_id)
 
     # ---------- approvals ----------
     def get_approvals(self, status=None):
@@ -536,7 +550,7 @@ class MockAdapter(DataAdapter):
         """Stores the latest camera frame's detections and updates the tables the camera saw."""
         if not isinstance(payload.get("detections"), list):
             raise ValueError("payload needs a 'detections' list")
-        states = table_states(payload["detections"], set(self.tables))
+        states = table_states(payload["detections"], set(self.tables) - {VIRTUAL_TABLE})
         changed = {}
         with self._lock:
             now = _now()
@@ -614,7 +628,7 @@ class MockAdapter(DataAdapter):
                 t["guests"] = 0
                 t["guest_needs"], t["declared_allergies"] = [], []
                 t["active_order_id"] = None
-                if t["state"] != "Clean":
+                if t["state"] != "Clean" and t["table_id"] != VIRTUAL_TABLE:
                     self._set_state(t, "Clean", by=by)
 
     def record_entry(self, guests, wheelchair=False, by="camera"):

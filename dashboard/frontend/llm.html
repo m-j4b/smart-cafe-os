@@ -16,6 +16,7 @@ form{display:flex;gap:8px}
 #t:focus{outline:3px solid #2f6bff55;border-color:#2f6bff}
 button{font:inherit;font-weight:600;border-radius:12px;border:1px solid #cfc8b6;background:#fff;color:#1c2233;padding:8px 14px;cursor:pointer}
 button.go{background:#2f6bff;border-color:#2f6bff;color:#fff;padding:0 22px}
+#mic{font-size:22px;padding:0 14px}#mic.on{background:#dc2626;border-color:#dc2626;animation:m 1s infinite}@keyframes m{50%{box-shadow:0 0 0 7px #dc262633}}#hear{margin-top:8px}#hear:empty{display:none}
 button:disabled{opacity:.55;cursor:progress}
 button:focus-visible{outline:3px solid #2f6bff}
 .ex{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.ex button{font-weight:500;font-size:14px;border-radius:99px;padding:5px 13px}
@@ -37,7 +38,8 @@ button:focus-visible{outline:3px solid #2f6bff}
 <main>
 <section>
   <div class="card">
-    <form id="f"><input id="t" dir="auto" autocomplete="off" autofocus aria-label="الأمر" placeholder="ضوّي الليد إذا في 3 زباين أو أكثر"><button class="go" id="go">نفّذ</button></form>
+    <form id="f"><input id="t" dir="auto" autocomplete="off" autofocus aria-label="الأمر" placeholder="ضوّي الليد إذا في 3 زباين أو أكثر"><button class="go" id="go">نفّذ</button><button type="button" id="mic" aria-label="احكي الأمر بصوتك" title="احكي الأمر بصوتك">🎤</button></form>
+    <div class="src" id="hear" role="status"></div>
   </div>
   <div class="card" aria-live="polite"><div id="reply"></div><div class="src" id="src"></div></div>
   <div class="card"><b>جرّب:</b>
@@ -105,6 +107,33 @@ $("ex").addEventListener("click", (e) => {
   if (e.target.tagName !== "BUTTON") return;
   if (e.target.id === "clr") { $("t").value = ""; post("/api/llm_led/clear"); } else { $("t").value = e.target.textContent; run(); }
 });
+// Voice: the browser writes down what it hears in the box, then it is sent like a typed instruction.
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null;
+function mic() {
+  if (rec) { rec.stop(); return; }
+  if (busy) return;
+  if (!SR) { $("hear").textContent = "هالمتصفح ما بيدعم الصوت. افتح الصفحة بـ Chrome أو Edge، أو اكتب الأمر."; return; }
+  const before = $("t").value; let done = false, problem = "";
+  rec = new SR(); rec.lang = "ar-JO"; rec.interimResults = true; rec.maxAlternatives = 1;
+  rec.onresult = (e) => {
+    const r = e.results[e.results.length - 1];
+    $("t").value = [...e.results].map((x) => x[0].transcript).join(" ").trim();
+    done = r.isFinal && !!$("t").value;
+  };
+  rec.onerror = (e) => {
+    problem = { "not-allowed": "المتصفح مانع الميكروفون. اسمحله من القفل جنب العنوان.", "audio-capture": "ما لقيت ميكروفون شغّال.",
+      network: "تحويل الصوت لكلام بده إنترنت. اكتب الأمر.", "no-speech": "ما سمعت إشي. اكبس وجرّب مرة ثانية." }[e.error] || "ما زبط الصوت. جرّب مرة ثانية أو اكتب الأمر.";
+  };
+  rec.onend = () => {
+    rec = null; $("mic").classList.remove("on");
+    if (done) { $("hear").textContent = "سمعت: " + $("t").value; run(); }
+    else { $("t").value = before; $("hear").textContent = problem || "ما سمعت إشي. اكبس وجرّب مرة ثانية."; }
+  };
+  try { rec.start(); } catch (e) { rec = null; $("hear").textContent = "ما زبط الصوت. اكتب الأمر."; return; }
+  $("mic").classList.add("on"); $("hear").textContent = "عم بسمع... احكي الأمر.";
+}
+$("mic").addEventListener("click", mic);
 async function tick() { try { show(await (await fetch("/api/llm_led/state")).json()); } catch (e) { /* next tick */ } setTimeout(tick, 400); }
 function frame() {
   const im = new Image();

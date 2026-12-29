@@ -33,6 +33,8 @@ def files():
         "ledger.json": env("CAFE_LEDGER", DATA / "ledger.json"),
         "reports.xlsx": env("CAFE_REPORTS_XLSX", DATA / "reports.xlsx"),
         "stock_state.json": env("CAFE_STOCK_STATE", DATA / "stock_state.json"),
+        "stock_state_orders.json": env("CAFE_STOCK_STATE", DATA / "stock_state.json").with_name(
+            env("CAFE_STOCK_STATE", DATA / "stock_state.json").stem + "_orders.json"),
         "footfall.jsonl": env("CAFE_FOOTFALL_LOG", DATA / "footfall.jsonl"),
         "sim_calendar.json": env("CAFE_SIM_CALENDAR", DATA / "sim_calendar.json"),
         "order_pairings.json": env("CAFE_PAIRINGS", DATA / "order_pairings.json"),

@@ -42,6 +42,7 @@ TICK_S = 0.5
 SPEEDS = [1, 2, 5, 10, 20]
 REVISIT_MIN = 20            # a table seen busy again this soon after "empty" = the same guests
 RISKY_ACTIONS = {"clean_spill", "notify_manager", "assist_door", "purchase_order"}
+VIRTUAL_MANAGER = "المدير الافتراضي"      # signs the routine purchase orders beside the agent (a person can decide first)
 DEMO_MANAGER_APPROVES_AFTER = 15      # sim minutes a purchase-order draft waits before the simulated manager signs it
 # guest groups per hour come from footfall.arrival_curve (hour x day of week)
 PERSONA_WEIGHTS = {"regular": 35, "tourist": 15, "wheelchair_guest": 10, "family_nut_allergy": 15, "student_group": 10,
@@ -72,6 +73,7 @@ class DayEngine:
         self.watching = lambda: False        # judges.py: True while a dashboard / judges page is open
         self.human_orders = set()            # app.py: orders a real person placed (table page): never auto-signed
         self.last_books = None               # the books row of the last closed day
+        self.journey_seat = lambda: None     # journey.py: the table where the live "try it yourself" guest sits
         self.scene = {}                      # table -> (state, guests, ts) as the Unity scene reports it
         self.calendar = Calendar()           # the simulated date: weekday drives the customer flow
         self.footfall = Footfall()           # every group that walks in (door camera), the agent learns peaks from it
@@ -455,7 +457,8 @@ class DayEngine:
 
     def journey_tables(self):
         """Tables where a judge's guest ("try it yourself") sits: nothing but the guest's own leave empties them."""
-        return {t for t, p in self.parties.items() if p.get("journey")}
+        seat = self.journey_seat() if self.running else None
+        return {t for t, p in self.parties.items() if p.get("journey")} | ({seat} if seat else set())
 
     def free_table(self, size=1, accessible=False, tables=None):
         tables = tables or self.tables()
@@ -1321,6 +1324,8 @@ class DayEngine:
                         p = self.parties[a["table_id"]]
                         p["leave_at"] = min(p["leave_at"] or m + 3, m + 3)
         # 4) stock: draft a purchase order when items run low (skips items already on order)
+        if m % 15 == 0 and self.pantry:
+            self._queue_signatures()
         if m % (15 if self.pantry else 30) == 0 and not agent_floor:
             await self._stock_check()
 
@@ -1512,7 +1517,7 @@ class DayEngine:
         await self.agent(f"طلبية المخبز لبكرة ({WEEKDAYS_AR[nxt.weekday()]})", [
             f"📈 المتوقع بكرة حوالي {exp} زبون (من سجل الباب لنفس اليوم)",
             "🥐 " + "، ".join(f"{ing[c]['name_ar'].split(' (')[0]} {q:.0f}" for c, q in list(plan.items())[:8]),
-            "♻️ الكمية = استهلاك اليوم المتوقع + 10% ناقص اللي لسا صالح، عشان ما نرمي"], "info", None, None)
+            f"♻️ الكمية = استهلاك اليوم المتوقع + {self.pantry.bakery_buffer * 100:.0f}% ناقص اللي لسا صالح، عشان ما نرمي"], "info", None, None)
 
     async def _stock_check(self, morning=False):
         """Low items -> a purchase-order draft that waits for the manager (dashboard: Approve / Edit / Reject).
@@ -1566,19 +1571,41 @@ class DayEngine:
         except Exception:
             return False
 
+    def manager_limit(self):
+        """The virtual manager signs orders up to this cost (JOD); a bigger one is a person's decision."""
+        try:
+            return float(self.pantry.rules.get("manager_limit_jod") or 200)
+        except Exception:
+            return 200.0
+
+    def _queue_signatures(self):
+        """Every draft gets to the virtual manager, also one left from before the day started."""
+        for po in self.procurement.list("draft") if self.procurement else []:
+            if po["po_id"] not in self.signing and po.get("created_by") != "manager":
+                self.signing.add(po["po_id"])
+                self.later(3 if po.get("kind") == "emergency" else DEMO_MANAGER_APPROVES_AFTER,
+                           self._demo_manager_signs, po["po_id"])
+
     async def _demo_manager_signs(self, po_id):
+        """The virtual manager: routine stock orders are signed after a short wait, with the reason, whoever is
+        watching. An unusually large order stays a draft until a person decides."""
         try:
             po = self.procurement.get(po_id)
             if po["status"] != "draft":
                 return                       # a real person already approved, edited or rejected it
-            if not self.demo_manager_may_sign():
-                if self.running:             # a person is watching: it waits for them; look again later
-                    self.later(DEMO_MANAGER_APPROVES_AFTER, self._demo_manager_signs, po_id)
+            limit, cost = self.manager_limit(), po["total_cost_jod"]
+            if cost > limit and not self.turbo:
+                await self.agent(f"✋ طلبية كبيرة {po_id}: بدها توقيع إنسان", [
+                    f"💰 {cost:.2f} JOD أكثر من حد {VIRTUAL_MANAGER} ({limit:.0f} JOD)",
+                    "بتستنى موافقتك بلوحة التحكم"], "warn", None, "purchase_order", po_id=po_id)
                 return
-            po = self.procurement.approve(po_id, "signed by the simulated manager (demo day)", by="manager (demo)")
+            why = "مادة أساسية رح تخلص قبل الإغلاق" if po.get("kind") == "emergency" \
+                else "الكمية على قد الاستهلاك المتوقع لحد التوريد اللي بعده"
+            why = f"{why}، والتكلفة {cost:.2f} JOD ضمن الحد ({limit:.0f} JOD)"
+            po = self.procurement.approve(po_id, why, by=VIRTUAL_MANAGER)
         except Exception:
             return
-        await self.agent(f"المدير وافق على {po_id}", [f"✍️ موافقة المدير (محاكاة) · 🚚 المورّد يصل حوالي {po['eta_label']}"],
+        await self.agent(f"✍️ {VIRTUAL_MANAGER} وافق على {po_id}", [f"السبب: {why}", f"🚚 المورّد يصل {po['eta_label']}"],
                          "info", None, None)
 
     async def stock_proposal(self, prop, by="agent"):

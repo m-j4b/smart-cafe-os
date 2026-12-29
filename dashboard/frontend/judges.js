@@ -245,7 +245,7 @@ setInterval(() => { if (!document.hidden && !Live.connected) refresh(); }, 5000)
 Api.qrMenu().then((m) => {
   if (!m.nfc_demo) return;
   const draw = () => {
-    $("nfc-taps").innerHTML = m.tables.map((t) =>
+    $("nfc-taps").innerHTML = (m.tap_tables || m.tables).map((t) =>
       `<a class="jbtn ghost" target="_blank" rel="noopener" href="/nfc/demo/${esc(t)}?present=${$("nfc-present").checked ? 1 : 0}">📶 ${esc(t)}</a>`).join("");
   };
   $("nfc-present").addEventListener("change", draw);

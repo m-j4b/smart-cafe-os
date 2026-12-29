@@ -381,12 +381,13 @@ class ShiftAgent:
         for a in self.approvals.values():
             if a["kind"] == "purchase_order" and a["status"] == "pending":
                 try:
-                    st = self.procurement.get(a["po_id"])["status"]
+                    po = self.procurement.get(a["po_id"])
+                    st = po["status"]
                 except Exception:
                     continue
                 if st != "draft":
                     a.update(status="approved" if st != "rejected" else "rejected", decided_at=_now(),
-                             decided_by="manager (inventory page)")
+                             decided_by=po.get("approved_by") or "manager (inventory page)")
 
     # ---------------- main loop ----------------
     async def _main(self):

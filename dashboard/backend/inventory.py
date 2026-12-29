@@ -12,6 +12,7 @@ State is in memory like the mock adapter. Writes are logged through data.log_eve
 the live dashboard channel as spec events (purchase_order, supplier_delay, item_event).
 """
 import asyncio
+import json
 import math
 import os
 import random
@@ -113,7 +114,39 @@ class Procurement:
         self.pantry = None              # pantry.Pantry: ingredient-level orders (the real café)
         self._seq = 0
 
+    # ----- orders on their way survive a server restart (drafts are simply planned again) -----
+    def _orders_file(self):
+        return self.pantry.state_path.with_name(self.pantry.state_path.stem + "_orders.json")
+
+    def save_open(self):
+        if not self.pantry:
+            return
+        rows = [p for p in list(self.pos.values()) if p["status"] in ("ordered", "delayed")]
+        try:
+            f = self._orders_file()
+            tmp = f.with_suffix(".tmp")
+            tmp.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(f)
+        except OSError:
+            pass
+
+    def load_open(self):
+        """Server start: what was signed before still arrives, on its day (or the first morning after it)."""
+        try:
+            rows = json.loads(self._orders_file().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        for po in rows:
+            if not po.get("deliver_date"):            # an emergency courier that was on the road
+                po["deliver_date"], po["deliver_min"] = po.get("sim_date") or self.pantry.today, 7 * 60 + 15
+            po["eta_mode"], po["eta"] = "date", None
+            po["eta_label"] = self._slot_label(po["deliver_date"], po["deliver_min"])
+            self.pos[po["po_id"]] = po
+            self._seq = max(self._seq, int(po["po_id"].split("-")[-1]))
+
     def _log(self, event, po, **extra):
+        if event != "PO_DRAFTED":
+            self.save_open()
         try:
             self.data.log_event(event, po_id=po["po_id"], status=po["status"], supplier=po["supplier"],
                                 items=[f"{i['item_code']}x{i['qty']}" for i in po["items"]],
@@ -215,6 +248,14 @@ class Procurement:
             if not items:
                 return None
             lines = self._price(items)
+            if self.pantry and supplier:       # two agents saw the same gap: one order is enough
+                codes = {l["item_code"] for l in lines}
+                today = self.day.today.isoformat() if self._sim() else None
+                for p in self.pos.values():
+                    if p.get("supplier_id") == supplier and p.get("kind") == kind and p["status"] in OPEN_PO \
+                            and p.get("deliver_date") == deliver_date and p.get("sim_date") == today \
+                            and codes <= {l["item_code"] for l in p["items"]}:
+                        return None
             self._seq += 1
             sup = (self.pantry.suppliers.get(supplier) if self.pantry and supplier else None) or {}
             fee = float(fee or 0)

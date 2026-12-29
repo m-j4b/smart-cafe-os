@@ -12,6 +12,7 @@ Life of one spill (SP-n):
             sign removed a few minutes later when the floor is dry. Everything is logged for the shift report.
 """
 import math
+import time
 
 SIZES = {"small": ("صغير", 2.0), "medium": ("متوسط", 3.5), "large": ("كبير", 5.5)}   # cleaning minutes
 CAUSES = [("guest_knock", "زبون دفش الكاسة بإيده", 5), ("child", "ولد صغير خبط بالطاولة", 2),
@@ -19,6 +20,7 @@ CAUSES = [("guest_knock", "زبون دفش الكاسة بإيده", 5), ("child
 SPOTS = {"table": "على الطاولة", "floor": "على الأرض جنب الطاولة"}
 RATE_PER_TABLE_MIN = 0.0009          # ~2-4 spills a normal day
 MIN_GAP_MIN = 40
+SCENE_WAIT_S = 90                    # real seconds to wait for the 3D staff member to finish mopping
 
 
 class Spills:
@@ -140,7 +142,7 @@ class Spills:
         table = s["table"]
         label = table or s.get("where") or "الأرض"
         m = d.clock
-        s.update(status="handling", detected_at=m, detected_by=by)
+        s.update(status="handling", detected_at=m, detected_by=by, handled_ts=time.time())
         if table:
             d.observed[table] = ["Spill Alert", m, True]      # the fixed floor rule leaves it to us
         seen = {"camera": "📷 الكاميرا شافت بقعة", "staff": "🧑‍🍳 موظف القاعة بلّغ عن بقعة"}.get(by, "📷 الكاميرا شافت بقعة")
@@ -188,6 +190,12 @@ class Spills:
         d = self.day
         if s.get("unity") and tries < 2:              # the 3D staff member is still mopping: Unity tells us when done
             d.later(2, self._clean_done, sid, tries + 1)
+            return
+        sc = (getattr(d, "scene", None) or {}).get(s["table"]) if s["table"] else None
+        if sc and sc[0] == "Spill Alert" and time.time() - sc[2] <= 15 and time.time() - s["handled_ts"] < SCENE_WAIT_S:
+            # the puddle is still there in the 3D café: closing now made the cameras report the same one as a new spill.
+            # Unity's spill_cleaned closes it.
+            d.later(1.5, self._clean_done, sid, tries)
             return
         vis = getattr(d, "vision_table", None)
         still = bool(vis and s["table"] and (vis(s["table"]) or {}).get("spill"))

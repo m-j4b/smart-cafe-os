@@ -45,6 +45,18 @@ SUPPLIERS = [
 # per supplier: days of stock to keep after a delivery (par) and safety days
 PAR = {"S01": (3.0, 1.0), "S02": (9.0, 2.0), "S03": (1.0, 0.0), "S04": (3.0, 1.0), "S05": (9.0, 2.0),
        "S06": (9.0, 2.0), "S07": (6.0, 1.5)}
+# safety days, larger so the shelf lasts longer, but always inside the ingredient's shelf life
+SAFETY = {"S01": 2.5, "S02": 5, "S04": 1.5, "S05": 4, "S06": 6, "S07": 3}
+BAKERY_PAR = {1: 1, 2: 1.6, 3: 2, 4: 2.5}          # shelf life -> days of bakery stock
+
+
+def stock_days(sup, shelf, par):
+    if sup == "S03":
+        return BAKERY_PAR.get(shelf, 3), 0
+    s = 4 if sup in ("S01", "S04") and shelf >= 10 else SAFETY.get(sup, 1)
+    return par, min(s, max(1, shelf - 3)) if shelf > 3 else min(s, 1.5)
+
+
 BACKUP = {"milk_full_fat": "S08", "yogurt_plain": "S08", "whipping_cream": "LOCAL", "sugar_white": "LOCAL",
           "water_330ml": "LOCAL", "eggs": "LOCAL", "lemons": "LOCAL", "oranges": "LOCAL", "tea_black_bag": "LOCAL",
           "chocolate_sauce": "LOCAL", "toast_bread": "LOCAL", "mint_fresh": "LOCAL"}
@@ -90,6 +102,7 @@ def main():
                     "chocolate_cake_slice"):
             par = 2.0                       # baked goods that live a few days: order for two days
         par = min(par, max(1.0, float(shelf or 1) - 0.5))
+        par, safety = stock_days(sup, int(shelf or 1), par)
         ings.append((code, ar, en, cat, unit, cost, sup, BACKUP.get(code, ""), storage, shelf, pack, safety, par,
                       allergens or ""))
     wb = openpyxl.Workbook()
@@ -142,7 +155,8 @@ def main():
         ("avg_group_size", 2.3, "متوسط حجم المجموعة لتحويل المجموعات المتوقعة لزبائن"),
         ("critical_before_close", "yes", "حرج = رح تخلص قبل الإغلاق وقبل أقرب توريد"),
         ("max_emergencies_per_day", 2, "أقصى عدد مناديب طوارئ باليوم"),
-        ("bakery_buffer_pct", 10, "زيادة على توقع المخبز عشان ما يخلص الصبح"),
+        ("manager_limit_jod", 200, "المدير الافتراضي بيوقّع طلبات الشراء لحد هالمبلغ، والأكبر بدها موافقة إنسان"),
+        ("bakery_buffer_pct", 25, "زيادة على توقع المخبز عشان ما يخلص الصبح"),
         ("upsell_min_cover_days", 1.0, "ما نرشّح صنف إذا وحدة من مواده تغطيتها أقل من هيك"),
     ], [26, 10, 60], inputs=(2,))
     wb.save(OUT)

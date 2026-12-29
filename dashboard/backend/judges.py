@@ -339,6 +339,8 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
                                    [f"🧽 الموظف نظّف الطاولة {table}", f"🟢 الطاولة ← {STATE_AR['Clean']}"],
                                    "ok", source, ("tables", "audit"))
             if ev.event == "guest_left":
+                if table == day.journey_seat() and "wind_down" not in getattr(day, "closing_done", set()):
+                    return {"ok": True, "table": table, "ignored": "the person trying it is still seated"}
                 data.guests_left(table, by=source)
                 if desk:
                     desk.close_table(table)

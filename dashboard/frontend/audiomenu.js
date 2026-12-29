@@ -100,11 +100,11 @@
     };
     step();
   }
-  function add() {
+  function add(n = 1) {
     const m = cur();
     if (!m) return say("اختار صنف أول بزر التالي، وبعدين اضغط أضف.");
     if (m.stock_status === "OUT") return say(`${nm(m)} نفد حالياً، جرّب صنف ثاني.`);
-    M().add(m.item_code);
+    for (let k = 0; k < (Number(n) || 1); k++) M().add(m.item_code);
     confirmArmed = false;
     const extra = M().customisable(m.item_code) ? " بالطريقة العادية. إذا بدك تعديل اكتبه بالملاحظة أو احكي للنادل." : ".";
     say(`أضفنا ${nm(m)}${extra} صار عندك منه ${M().qty(m.item_code)}.`);
@@ -139,28 +139,57 @@
 
   // ---------- voice commands (Chrome / Edge / Android) ----------
   const norm = (s) => String(s || "").replace(/[\u064B-\u0652\u0640]/g, "").replace(/[أإآ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي").toLowerCase().trim();
-  function findItem(t) {
-    let best = null, bestLen = 0;
-    cats.forEach((c, a) => c.items.forEach((m, b) => {
-      for (const n of [m.name_ar, m.name_en]) {
-        const k = norm(n);
-        if (k && k.length > bestLen && t.includes(k)) { best = [a, b]; bestLen = k.length; }
-      }
-    }));
-    return best;
+  function go(code) {                                  // make this product the current one
+    for (let a = 0; a < cats.length; a++) {
+      const b = cats[a].items.findIndex((m) => m.item_code === code);
+      if (b >= 0) { ci = a; ii = b; return cats[a].items[b]; }
+    }
+    return null;
   }
-  function command(raw) {
-    const t = norm(raw);
+  async function find(texts) {                          // the server knows the spellings (menu_match.py)
+    try {
+      const r = await fetch("/api/qr/find", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ texts }) });
+      return r.ok ? await r.json() : null;
+    } catch { return null; }
+  }
+  function addAll(items) {                              // "اثنين لاتيه وكوكيز"
+    if (items.length === 1) { go(items[0].item_code); return add(items[0].qty); }
+    const got = [], gone = [];
+    for (const it of items) {
+      const m = go(it.item_code); if (!m) continue;
+      if (m.stock_status === "OUT") { gone.push(nm(m)); continue; }
+      for (let k = 0; k < it.qty; k++) M().add(m.item_code);
+      got.push(`${it.qty} ${nm(m)}`);
+    }
+    confirmArmed = false;
+    say([got.length ? `أضفنا ${got.join("، و")}.` : "", gone.length ? `نفد حالياً: ${gone.join("، ")}.` : "", "اضغط طلبي لتسمع طلبك."].filter(Boolean).join(" "));
+  }
+  async function command(heard) {
+    const texts = (Array.isArray(heard) ? heard : [heard]).slice(0, 5), raw = texts[0], t = norm(raw);
     $("am-heard").textContent = "سمعت: " + raw;
     if (/وقف|اسكت|خلص/.test(t)) return stop();
     if (/كرر|عيد|مره كمان/.test(t)) return repeat();
-    if (/اكد|ابعت|ارسل/.test(t)) return confirm();
+    if (/اكد|ابعت|ارسل/.test(t) || (confirmArmed && /^(اه|ايوا|ايوه|نعم|تمام|اوكي)/.test(t))) return confirm();
     if (/طلبي|شو طلبت|السله/.test(t)) return readCart();
-    if (/شيل|احذف|الغي/.test(t)) return remove();
-    const hit = findItem(t);
-    const wantsAdd = /ضيف|اضف|بدي|اطلب/.test(t);
-    if (hit) { ci = hit[0]; ii = hit[1]; return wantsAdd ? add() : readItem(); }
-    if (wantsAdd) return add();
+    const off = /شيل|احذف|الغي/.test(t);
+    const wantsAdd = /ضيف|اضف|بدي|بدنا|اطلب|هات|اعطيني|عطيني/.test(t);
+    if (wantsAdd && /^(ضيف|اضف|ضيفه|ضيفها|اضفه|بدي اياه|بدي ياه|بدي هاد|بدي هاي|ضيف هاد|ضيف هاي)$/.test(t)) return add();
+    const c0 = cats.findIndex((x) => t.includes(norm(x.name)));
+    const f = c0 >= 0 ? null : await find(texts);
+    if (f && f.items.length) {
+      $("am-heard").textContent = "سمعت: " + f.text;
+      if (off) { go(f.items[0].item_code); return remove(); }
+      if (wantsAdd || f.items.length > 1 || f.items[0].qty > 1) return addAll(f.items);
+      go(f.items[0].item_code);
+      return readItem();
+    }
+    if (off) return remove();
+    if (f && f.options.length) {
+      const names = f.options.map((code) => M().name(code));
+      return say(`عنا ${names.length} أصناف قريبة: ${names.join("، ")}. احكي الاسم كامل.`);
+    }
+    // a product that was asked for and not recognised must never become the product that happens to be selected
+    if (wantsAdd) return say(`سمعت: ${raw}، وما لقيته بالمنيو. جرّب تحكي اسم الصنف لحاله، أو اضغط التالي لتسمع الأصناف.`);
     if (/الكل|كل المنيو|اقرا المنيو/.test(t)) return readAll();
     if (/القسم التالي|قسم بعدو/.test(t)) return nextCat();
     if (/القسم السابق/.test(t)) return prevCat();
@@ -175,8 +204,8 @@
     if (!SR) return say("المتصفح ما بيدعم الأوامر الصوتية. استعمل الأزرار أو الأسهم بالكيبورد.");
     if (listening) { rec.stop(); return; }
     stop();
-    rec = new SR(); rec.lang = "ar-JO"; rec.interimResults = false; rec.maxAlternatives = 1;
-    rec.onresult = (e) => command(e.results[0][0].transcript);
+    rec = new SR(); rec.lang = "ar-JO"; rec.interimResults = false; rec.maxAlternatives = 5;
+    rec.onresult = (e) => command([...e.results[0]].map((x) => x.transcript));
     rec.onerror = (e) => say(e.error === "not-allowed" ? "لازم تسمح للمايكروفون عشان الأوامر الصوتية." : "ما سمعت إشي، جرّب كمان مرة.");
     rec.onend = () => { listening = false; $("am-mic").classList.remove("on"); };
     listening = true; $("am-mic").classList.add("on"); rec.start();
@@ -237,7 +266,7 @@
   </section>`);
 
   const act = { "am-prev": prev, "am-next": next, "am-repeat": repeat, "am-pcat": prevCat, "am-ncat": nextCat,
-    "am-add": add, "am-del": remove, "am-cart": readCart, "am-all": readAll, "am-mic": listen,
+    "am-add": () => add(), "am-del": remove, "am-cart": readCart, "am-all": readAll, "am-mic": listen,
     "am-stop": stop, "am-confirm": confirm, "am-close": close };
   const ready = () => !!(M() && M().items().length);
   for (const [id, fn] of Object.entries(act)) $(id).addEventListener("click", () => (ready() || id === "am-close" ? fn() : say("المنيو لسا بيتحمّل، استنى ثانية وجرّب.")));
@@ -246,7 +275,7 @@
   // keyboard (RTL): ← next, → previous, ↓/↑ section, Enter add, Space repeat, Delete remove, C my order, M speak
   document.addEventListener("keydown", (e) => {
     if (!on || /INPUT|TEXTAREA|SELECT|BUTTON/.test(e.target.tagName)) return;
-    const map = { ArrowLeft: next, ArrowRight: prev, ArrowDown: nextCat, ArrowUp: prevCat, Enter: add, " ": repeat,
+    const map = { ArrowLeft: next, ArrowRight: prev, ArrowDown: nextCat, ArrowUp: prevCat, Enter: () => add(), " ": repeat,
       Delete: remove, c: readCart, m: listen };
     const fn = map[e.key]; if (fn && ready()) { e.preventDefault(); fn(); }
   });
