@@ -176,6 +176,10 @@ def make_journey_router(data, judges_router, pantry=None, recommend=None):
         table = j.get("table")
         if table:
             orders = [o for o in data.get_orders(table, True) if o["created_at"] >= j["started"]]
+            # the free water at seating is on the bill as an order, but the guest did not order it: it moves no step
+            water = [o for o in orders if o.get("source") == "table_open"]
+            orders = [o for o in orders if o.get("source") != "table_open"]
+            out["water"] = (("served" if any(o["prep_status"] == "picked_up" for o in water) else "coming") if water else None)
             out["orders"] = [{"order_id": o["order_id"], "status": o["status"], "prep_status": o["prep_status"],
                               "pickup_no": o.get("pickup_no"), "eta_min": o.get("eta_min"), "source": o.get("source"),
                               "items": [{"name_ar": l["name_ar"] or l["name_en"], "qty": l["qty"], "item_code": l["item_code"]}

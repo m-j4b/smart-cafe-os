@@ -94,10 +94,10 @@ window.Journey = (() => {
     }
     function stepIdx() { return S.j ? ORDER.indexOf(S.j.step) : 0; }
     function renderSteps() {
-      const i = stepIdx();
+      const i = stepIdx(), now = i >= ORDER.indexOf("nfc") ? i : i + 1;   // before the NFC tap the lit step is the next one to do
       $(".jr-steps").innerHTML = STEPS.map(([k, ic, ar]) => {
         const n = ORDER.indexOf(k);
-        return `<div class="jr-step ${n === i + 1 || (k === S.j?.step && k === "after") ? "on" : n <= i ? "done" : ""}"><b>${ic}</b>${ar}</div>`;
+        return `<div class="jr-step ${n === now ? "on" : n <= i ? "done" : ""}"><b>${ic}</b>${ar}</div>`;
       }).join("");
     }
 
@@ -105,6 +105,9 @@ window.Journey = (() => {
       const p = S.j.persona;
       return `<div class="jr-who">${p.img ? `<img src="${esc(p.img)}" alt="" style="width:54px;height:72px;object-fit:contain">` : `<span class="e">${esc(p.emoji || "🧑")}</span>`}<div><b>${esc(p.name_ar)}</b><br>
         <small>${p.guests === 1 ? "شخص واحد" : p.guests + " أشخاص"}${(p.allergies || []).length ? " · حساسية " + esc(p.allergies.map((a) => ({ "Tree nuts": "مكسرات", Milk: "حليب", Gluten: "جلوتين" }[a] || a)).join("، ")) : ""}${S.j.table ? " · طاولة " + esc(S.j.table) : ""}</small></div></div>`;
+    }
+    function water() {
+      return S.j.water ? `<p class="jr-hint">💧 ${S.j.water === "served" ? "النادل جابلك المي عالطاولة." : "النادل جاي ومعه المي."}</p>` : "";
     }
     function viewBox() {
       return `<div class="jr-card"><h4>👁️ المنظور بيونيتي</h4><div class="jr-view">
@@ -134,7 +137,7 @@ window.Journey = (() => {
       if (st === "sit" && talk && talk.status === "open") return `<div class="jr-card"><h4>💬 النادل ${esc(talk.staff || "")} إجا لعندك</h4>${who()}
         <p class="jr-hint">🧠 الوكيل شاف ${talk.guests === 1 ? "شخص واحد" : talk.guests + " أشخاص"} على ${esc(talk.table)} (${talk.seats} كراسي) و${esc(talk.suggest)} فاضية، فبعت النادل يسأل. جاوب إنت كأنك الضيف:</p>
         ${chat(talk)}<div class="jr-row">${talk.options.map((o) => `<button class="jr-big" data-talk="${esc(talk.id)}" data-key="${esc(o.key)}">${esc(o.label)}</button>`).join("")}</div></div>`;
-      if (st === "sit") return `<div class="jr-card"><h4>الخطوة 3: امسح ملصق NFC عالطاولة</h4>${who()}${talk ? `<details open><summary>💬 المحادثة مع النادل</summary>${chat(talk)}</details>` : ""}
+      if (st === "sit") return `<div class="jr-card"><h4>الخطوة 3: امسح ملصق NFC عالطاولة</h4>${who()}${water()}${talk ? `<details open><summary>💬 المحادثة مع النادل</summary>${chat(talk)}</details>` : ""}
         <p class="jr-hint">الجلسة بتنفتح لطاولتك بس، وبتتغير أول ما تفضى الطاولة: ما حدا بيقدر يطلب من برا الكافيه.</p>
         <button class="jr-big" data-act="nfc">📱 امسح NFC</button></div>`;
       if (st === "nfc" || st === "order" || st === "served") {
@@ -143,7 +146,7 @@ window.Journey = (() => {
           <div><b style="font-size:16px">${esc(PREP[o.prep_status] || o.prep_status)}</b><br>
           <small>${o.items.map((i) => `${i.qty}× ${esc(i.name_ar)}`).join("، ")}${o.eta_min != null && o.prep_status !== "picked_up" ? ` · الجاهزية المتوقعة ~${o.eta_min} د` : ""}</small></div></div>`).join("");
         const sug = (j.suggestions || []).map((s) => `<div>✨ <b>${esc(s.name_ar)}</b> · ${Number(s.price_jod).toFixed(2)} د.أ<br><small>${esc(s.reason_ar)}</small></div>`).join("");
-        return `<div class="jr-card"><h4>${st === "served" ? "الخطوة 5: وصل طلبك 🍽️" : st === "order" ? "الخطوة 4: البيجر والوقت المتوقع" : "الخطوة 3: اطلب من المنيو"}</h4>${who()}
+        return `<div class="jr-card"><h4>${st === "served" ? "الخطوة 5: وصل طلبك 🍽️" : st === "order" ? "الخطوة 4: البيجر والوقت المتوقع" : "الخطوة 3: اطلب من المنيو"}</h4>${who()}${water()}
           ${pager ? `<div style="display:grid;gap:8px;margin:10px 0">${pager}</div>` : `<p class="jr-hint">اختار من المنيو جوّا الموبايل واضغط «أرسل الطلب».</p>`}
           ${st === "served" ? `<h4>✨ الوكيل بيرشح معه</h4><div class="jr-sug">${sug || "<span class='jr-hint'>ما في ترشيح مناسب هلأ (ما بيرشح إشي ناقص بالمخزون).</span>"}</div>
             <div class="jr-row" style="margin-top:12px"><select class="jr-forget"><option value="">ما نسيت إشي</option>${FORGET.map(([v, a]) => `<option value="${v}" ${S.forget === v ? "selected" : ""}>انسى ${a}</option>`).join("")}</select>
