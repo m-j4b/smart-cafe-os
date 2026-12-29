@@ -17,10 +17,10 @@ window.FloorMap = (() => {
   const ORDER = ["free", "busy", "help", "clean", "reserved", "problem", "off"];   // = lamps.py GROUPS order
   const SPOTS = [[14, 33], [38, 30], [63, 34], [84, 62], [22, 71], [51, 70]];   // old 6-table demo layout
   // Real Unity café (Cafe_v2, Blender metres X 0..14, Y -2..13): counter on top, main door + glass front, terrace below
-  const CAFE = { T1: [1.7, 9.3], T4: [4.5, 9.3], T14: [9.5, 9.3], T7: [12.3, 9.3],
+  const CAFE = { T1: [1.7, 9.3], T4: [4.5, 9.3], T10: [9.5, 9.3], T7: [12.3, 9.3],
                  T2: [1.7, 5.9], T3: [4.5, 5.9], T5: [9.5, 5.9], T6: [12.3, 5.9],
                  T8: [3.0, 2.4], T9: [11.0, 2.4],
-                 T10: [2.0, -2.0], T11: [4.4, -2.0], T12: [9.6, -2.0], T13: [12.0, -2.0] };
+                 T11: [2.0, -2.0], T12: [4.4, -2.0], T13: [9.6, -2.0], T14: [12.0, -2.0] };
   const toPct = ([X, Y]) => [4 + (X / 14) * 92, 7 + ((12.6 - Y) / 15.2) * 84];
   const useCafe = (tables) => tables.length > 6 && tables.every((t) => CAFE[t.table_id]);
 

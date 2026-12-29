@@ -713,8 +713,12 @@ public partial class CafeSim
         sb.Append(']');
         lastStateSig = sig.ToString();
         net.Send(new J().S("type", "unity_state").S("reason", reason).S("clock", ClockText()).B("day_running", dayRunning)
-            .Raw("tables", sb.ToString()).ToString());
+            .N("cars", lastCars = CarsParked()).Raw("tables", sb.ToString()).ToString());
     }
+
+    // سيارات واقفة بالموقف هلأ (الموظفين والزباين)، مش اللي لسا بالطريق
+    int lastCars = -1;
+    int CarsParked() => parked.Count(g => g) + bayCar.Count(kv => kv.Key && kv.Value && Vector3.Distance(kv.Value.transform.position, kv.Key.position) < 3f);
 
     string ClockText() { int m = Mathf.FloorToInt(clockMin); return $"{(m / 60) % 24:00}:{m % 60:00}"; }
 
@@ -727,7 +731,7 @@ public partial class CafeSim
             if (!(net && net.Connected)) continue;
             var sig = new System.Text.StringBuilder();
             foreach (var t in tables) if (t) sig.Append(t.id).Append(StateName(t.state)).Append(t.guests.Count(g => g && !g.leaving && g.walker && g.walker.Seated)).Append(t.guests.Count(g => g && !g.leaving)).Append(';');
-            if (sig.ToString() != lastStateSig) { SendUnityState("change"); lastFull = Time.unscaledTime; }
+            if (sig.ToString() != lastStateSig || CarsParked() != lastCars) { SendUnityState("change"); lastFull = Time.unscaledTime; }
             else if (Time.unscaledTime - lastFull > 10f) { SendUnityState("periodic"); lastFull = Time.unscaledTime; }
         }
     }

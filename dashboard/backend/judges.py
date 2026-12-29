@@ -248,6 +248,8 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
                 await day_action("start", day.speed if day.speed in SPEEDS else 1, day.use_agent, f"activity:{origin}")
 
     router.ensure_open = ensure_open
+    router.event_log = []
+    from .cafe_facts import note_event
 
     async def handle_event(ev: SimEvent, source: str):
         cmd = hub.commands.get(ev.command_id or "", {})
@@ -255,6 +257,10 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
         if not table and ev.event in ("guest_seated", "order_placed"):
             table = hub.reservations.get(ev.command_id or "")      # wheelchair: the table the agent reserved
         p = ev.payload or {}
+        try:
+            note_event(router.event_log, ev.event, p)            # for the /llm page ("if 4 customers come in together")
+        except Exception:  # noqa: BLE001 - never stop a café event because of the LED page
+            pass
         persona = personas.get(p.get("persona") or (cmd.get("persona") or {}).get("id") or "") or {}
         safe_log("SIM_EVENT", sim_event=ev.event, table_id=table, source=source, command_id=ev.command_id)
         if not day.running and ev.event in ACTIVITY and not router.skip.get("running"):
@@ -992,6 +998,8 @@ def make_judges_router(data, agent, has_credentials, bus=None, desk=None, procur
                                                    "event": ev.event, "ok": r.get("kind") != "error",
                                                    "title_ar": r.get("title_ar", "")}, ensure_ascii=False))
                 elif kind == "unity_state":          # the 3D scene's own table picture (fills what cameras don't see)
+                    if isinstance(msg.get("cars"), (int, float)):   # cars parked now, for the /llm page
+                        hub.unity_extra = {"at": time.time(), "cars": int(msg["cars"])}
                     r = await sync_unity_state(msg)
                     if r.get("changed"):
                         await ws.send_text(json.dumps({"type": "unity_state_result", **r}, ensure_ascii=False))

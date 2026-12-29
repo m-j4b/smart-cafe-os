@@ -783,7 +783,8 @@ pantry.listeners.append(lambda ev: shift.wake(ev.get("note", "stock")))
 
 # ---------------- voice control (own intent parser) + chatbot (Gemini/Grok, conversation only) ----------------
 app.include_router(make_voice_router(judges_router, vision_router.hub, shift, data))
-app.include_router(make_ops_router(judges_router, data, shift))   # live KPIs, reservations, waiting list, breaks
+ops_router = make_ops_router(judges_router, data, shift)
+app.include_router(ops_router)   # live KPIs, reservations, waiting list, breaks
 
 
 @app.on_event("startup")
@@ -1049,11 +1050,20 @@ lamps.link_status = lambda: {
     "day": judges_router.day.status_, "mode": judges_router.day.mode}
 if hasattr(data, "lamp_for"):
     data.lamp_for = lambda tid: lamps.current.get(tid)
+from . import cafe_facts  # noqa: E402
+
+
+def _facts_now(stock=True):
+    """Live values of the whole café for the /llm page (the same numbers as the dashboard)."""
+    return cafe_facts.read_facts(data, judges_router.day, ops_router.live_kpis, pantry if stock else None, getattr(judges_router.hub, "unity_extra", None))
+
+
 try:                                       # LLM instruction -> the LED on the same Arduino board (A3, X,1 / X,0)
     from .llm_led import make_llm_led_router
     app.include_router(make_llm_led_router(
         get_det=lambda: vision_router.hub.last_det,
-        send=lambda line: lamps.arduino.ser is not None and lamps.arduino.send(line)))   # board missing: skip, never block
+        send=lambda line: lamps.arduino.ser is not None and lamps.arduino.send(line),   # board missing: skip, never block
+        get_facts=_facts_now, get_catalog=lambda: cafe_facts.catalog(data, pantry), get_events=lambda: list(judges_router.event_log)))
 except ImportError:
     pass
 

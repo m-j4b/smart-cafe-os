@@ -9,7 +9,8 @@ biggest and fully in frame; a person belongs to a table when the bottom-centre o
 Stabilising rules (agreed spec, section 2 + config):
   vote over the last `vote_frames` analyses, ignore boxes under `min_confidence`,
   Clean -> Occupied        customers seen at the table for `occupied_min_seconds`
-  Occupied -> Needs Cleaning   no customers for `empty_min_seconds` (party left, dishes stay)
+  Occupied -> Needs Cleaning   no customers for `empty_min_seconds` (party left, dishes stay), counted from the
+                           moment they sat down; `unseen_min_seconds` when the cameras never caught them yet
   Needs Cleaning -> Clean  a staff member worked at the empty table for `clean_staff_seconds`
 "Spill Alert" and "Left Behind" are raised by their own detectors / events and never overwritten here.
 Seconds are real seconds (the Unity day runs fast, 1 real second = several café minutes).
@@ -23,6 +24,7 @@ CFG = {
     "min_confidence": float(os.getenv("CAFE_VISION_MIN_CONF", "0.5")),
     "occupied_min_seconds": float(os.getenv("CAFE_VISION_OCCUPIED_S", "4")),
     "empty_min_seconds": float(os.getenv("CAFE_VISION_EMPTY_S", "6")),
+    "unseen_min_seconds": float(os.getenv("CAFE_VISION_UNSEEN_S", "20")),   # just seated, cameras did not catch them yet
     "clean_staff_seconds": float(os.getenv("CAFE_VISION_CLEAN_S", "3")),
     "camera_max_age_seconds": 10.0,
     "cameras_per_table": 2,
@@ -138,6 +140,8 @@ class TableVision:
         now = now or time.time()
         c = self.cfg
         changes = []
+        # the 3D window closed or froze: the last pictures say nothing about who left since then
+        live = now - max((v["ts"] for v in self.cams.values()), default=0) <= 5
         for t, cams in self.best.items():
             fresh = [v for cam, v in (self.obs.get(t) or {}).items()
                      if cam in cams and now - v[0] <= c["camera_max_age_seconds"]]
@@ -158,15 +162,22 @@ class TableVision:
             cups = sum(1 for x in oq if x["cup"]) * 2 > len(oq) if oq else False
             bag_votes = sum(1 for x in oq if x["bag"])
             occupied = sum(vq) * 2 > len(vq) if vq else False
+            state = current_states.get(t)
+            if state != s.get("was"):            # a new visit: the time the table stood empty BEFORE it does not count
+                s["was"] = state
+                if state == "Occupied":
+                    s["empty"], s["saw"] = None, False
+            if occupied:
+                s["saw"] = True
             s["occ"] = (s["occ"] or now) if occupied else None
             s["empty"] = (s["empty"] or now) if not occupied else None
             s["staff"] = (s["staff"] or now) if (staff and not cust) else None
-            state = current_states.get(t)
             if state == "Occupied":
                 s["visit"] = True                  # people really sat here: cups / a bag left after them mean something
             after_visit = s.get("visit") or now < s.get("visit_until", 0)
             sc = (self.scene() or {}).get(t)
             scene_free = bool(sc and now - sc[2] <= 10 and sc[0] in ("Clean", "Needs Cleaning") and not sc[1])
+            scene_busy = bool(sc and now - sc[2] <= 15 and sc[1])    # guests hidden from the cameras are still there
             self.last[t] = {"customers": cust, "staff": staff, "occupied_vote": f"{sum(vq)}/{len(vq)}",
                             "conf": round(conf, 2), "cameras": cams, "state": state, "cups": things["cup"],
                             "bag": things["bag"], "spill": sum(1 for x in oq if x["spill"]) * 2 > len(oq) if oq else False,
@@ -177,12 +188,13 @@ class TableVision:
                 continue
             if state in LOCKED or state is None:
                 continue
-            if occupied and state != "Occupied" and now - s["occ"] >= c["occupied_min_seconds"] * (3 if scene_free else 1):
+            if occupied and cust and state != "Occupied" and now - s["occ"] >= c["occupied_min_seconds"] * (3 if scene_free else 1):
                 if scene_free and conf < 0.8:
                     self.last[t]["doubt"] = "الكاميرا شافت شخص بس المشهد بيقول الطاولة فاضية: ما انعدّت"
                     continue                       # a weak detection the scene contradicts (a chair, a passer-by)
                 changes.append((t, "Occupied", cust, {"conf": round(conf, 2), "reason": "customers_seen"}))
-            elif state == "Occupied" and not occupied and now - s["empty"] >= c["empty_min_seconds"]:
+            elif state == "Occupied" and not occupied and live and not scene_busy and \
+                    now - s["empty"] >= (c["empty_min_seconds"] if s.get("saw") else max(c["empty_min_seconds"], c["unseen_min_seconds"])):
                 changes.append((t, "Needs Cleaning", 0, {"reason": "party_left"}))
             elif state == "Needs Cleaning" and s["staff"] and now - s["staff"] >= c["clean_staff_seconds"] and not cups:
                 s["visit"], s["visit_until"] = False, now + 180     # a bag/cup seen just after cleaning still counts

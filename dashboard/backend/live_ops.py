@@ -84,6 +84,8 @@ def make_ops_router(judges, data, shift):
                      "break_requests": [s["id"] for s in h.staff.values() if s["status"] == "requested"]},
         }
 
+    router.live_kpis = kpis                     # the /llm page reads the same numbers
+
     @router.get("/api/host/state")
     def host_state():
         return {"clock": day.status()["clock"], "running": day.running, **day.host.state(day.clock),

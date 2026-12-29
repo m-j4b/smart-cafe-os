@@ -286,8 +286,8 @@ public class VisionStreamer : MonoBehaviour
     }
 
     // المشهد ما فيه Colliders للحيطان، فبنحدد بالمنطقة: كاميرات المطبخ/المستودع/الكاشير/الباريستا/الباركينق ما بتشوف طاولات
-    // (الحيط بينها وبين الصالة)، وكاميرات برّا بتشوف التراس بس (T10-T13). كاميرات الصالة: كل طاولة جوّا الكادر.
-    static readonly HashSet<string> Terrace = new HashSet<string> { "T10", "T11", "T12", "T13" };
+    // (الحيط بينها وبين الصالة)، وكاميرات برّا بتشوف التراس بس (T11-T14). كاميرات الصالة: كل طاولة جوّا الكادر.
+    static readonly HashSet<string> Terrace = new HashSet<string> { "T11", "T12", "T13", "T14" };
     static bool CamCanSee(string cam, string table)
     {
         if (cam.StartsWith("Cam_Hall")) return true;

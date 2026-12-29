@@ -26,10 +26,10 @@ You don't need to type these: **Cafe > 2) Build Scene** snaps every marker and c
 | T7 | 2-person round | 12.20, 9.60 | -12.20, -9.60 | 2 |
 | T8 | group (2 tables joined) | 3.00, 2.40 | -3.00, -2.40 | 10 |
 | T9 | group (2 tables joined) | 11.00, 2.40 | -11.00, -2.40 | 8 |
-| T10 | terrace 2-person + umbrella | 2.00, -2.00 | -2.00, 2.00 | 2 |
-| T11 | terrace 2-person + umbrella | 4.40, -2.00 | -4.40, 2.00 | 2 |
-| T12 | terrace 2-person + umbrella | 9.60, -2.00 | -9.60, 2.00 | 2 |
-| T13 | terrace 2-person + umbrella | 12.00, -2.00 | -12.00, 2.00 | 2 |
+| T11 | terrace 2-person + umbrella | 2.00, -2.00 | -2.00, 2.00 | 2 |
+| T12 | terrace 2-person + umbrella | 4.40, -2.00 | -4.40, 2.00 | 2 |
+| T13 | terrace 2-person + umbrella | 9.60, -2.00 | -9.60, 2.00 | 2 |
+| T14 | terrace 2-person + umbrella | 12.00, -2.00 | -12.00, 2.00 | 2 |
 
 ## Service points
 | Marker | Blender (X, Y) | Unity (X, Z) |
@@ -67,14 +67,14 @@ Blender (X, Y) m → Unity (-X, 0, -Y).
 Tables (rows, centre aisle X 6–8):
 - Row 1 Y 2.4: T8 group 10 seats (3.0, 2.4); T9 group 8 seats (11.0, 2.4) + wheelchair W (13.25, 2.4)
 - Row 2 Y 5.9: T2 rect acc (1.7) W (2.15, 6.68); T3 round (4.5); T5 round (9.5); T6 rect acc (12.3) W (12.75, 6.68)
-- Row 3 Y 9.3: T1 round (1.7); T4 rect acc (4.5) W (4.95, 10.08); T14 rect acc (9.5) W (9.95, 10.08); T7 round (12.3)
-- Terrace: T10 (2,-2), T11 (4.4,-2), T12 (9.6,-2), T13 (12,-2)
+- Row 3 Y 9.3: T1 round (1.7); T4 rect acc (4.5) W (4.95, 10.08); T10 rect acc (9.5) W (9.95, 10.08); T7 round (12.3)
+- Terrace: T11 (2,-2), T12 (4.4,-2), T13 (9.6,-2), T14 (12,-2)
 - Wheelchair slots are marked with blue floor squares (FloorW_*). Lanes: MK_Lane_1 Y 4.15, MK_Lane_2 Y 7.6.
 Parking: 5 bays (X -16.2..-2.5, Y -4..1.5): regular 1–4 at X -16.2..-6.2 (2.5 m each), accessible bay X -6.2..-3.7 + hatched aisle X -3.6..-2.6, right next to Delivery_Lane (X -2.5..-0.2) and the entrance.
 Decor: 6 wall paintings (west/east walls at Y 4.15, 7.6, 11.0), 8 plants. Kitchen: sink basin + 2 taps, dish shelves with plates X 8.7–11.2, double-door fridge X 12.4–13.6, stainless prep table X 3.6–8.0. No lights/cameras in the FBX.
 
 ## Update round 4 (13 Dec): only 2 wheelchair slots
-- Rect tables T2, T4, T6, T14 back to 4 chairs (new MK_T#_S4); their W slots removed.
+- Rect tables T2, T4, T6, T10 back to 4 chairs (new MK_T#_S4); their W slots removed.
 - Wheelchair slots now: MK_T9_W1 (8.8, 2.4) → Unity (-8.8, 0, -2.4), west end of group table T9, nearest the main door; MK_T3_W1 (4.5, 6.9) → Unity (-4.5, 0, -6.9), round table T3 in the middle row. Blue floor squares only at these two.
 
 ## Round 5 (13 Dec): roof, glazing, doors, 7 CCTV cameras, ceiling lights

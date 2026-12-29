@@ -1,5 +1,5 @@
 {
-  "_note": "Mock source for Phase 1. Menu, prices, stock and allergens come from coffeehouse_menu_short.xlsx; this file only holds live-floor data (tables, orders, vision). Replace with smart_cafe.db / YOLO output later via the adapter layer. Tables T1-T14 match the Unity cafe (Cafe_v2): T10-T13 terrace, wheelchair slots at T3 and T9.",
+  "_note": "Mock source for Phase 1. Menu, prices, stock and allergens come from coffeehouse_menu_short.xlsx; this file only holds live-floor data (tables, orders, vision). Replace with smart_cafe.db / YOLO output later via the adapter layer. Tables T1-T14 match the Unity cafe (Cafe_v2): T1-T10 inside, T11-T14 terrace, wheelchair slots at T3 and T9.",
   "qr_orders": [
     {
       "table_id": "T6",
@@ -194,10 +194,8 @@
       "guest_needs": [],
       "declared_allergies": [],
       "active_order_id": null,
-      "seats": 2,
-      "accessibility": [
-        "terrace"
-      ]
+      "seats": 4,
+      "accessibility": []
     },
     {
       "table_id": "T11",
@@ -242,8 +240,10 @@
       "guest_needs": [],
       "declared_allergies": [],
       "active_order_id": null,
-      "seats": 4,
-      "accessibility": []
+      "seats": 2,
+      "accessibility": [
+        "terrace"
+      ]
     }
   ],
   "orders": [

@@ -8,6 +8,10 @@ using UnityEngine;
 
 public static class CafeSceneBuilder
 {
+    // ترقيم الكافيه: 1-10 جوّا، 11-14 برّا. مجسمات بليندر (MK_T#) لسا على الترقيم القديم، فبنترجمه هون
+    static readonly Dictionary<string, string> Renumber = new Dictionary<string, string>
+        { { "T14", "T10" }, { "T10", "T11" }, { "T11", "T12" }, { "T12", "T13" }, { "T13", "T14" } };
+
     [MenuItem("Cafe/1) Prepare Models (Generic rig)")]
     public static void PrepareModels()
     {
@@ -148,9 +152,10 @@ public static class CafeSceneBuilder
         foreach (var id in tableIds)
         {
             var tp = Pos("MK_" + id, "Table_" + id); if (tp == null) continue;
-            var t = new GameObject(id).transform; t.SetParent(tablesRoot, false);
+            string shown = Renumber.TryGetValue(id, out var nid) ? nid : id;
+            var t = new GameObject(shown).transform; t.SetParent(tablesRoot, false);
             t.position = F(tp.Value);
-            var ct = t.gameObject.AddComponent<CafeTable>(); ct.id = id;
+            var ct = t.gameObject.AddComponent<CafeTable>(); ct.id = shown;
             string key = "MK_" + id;
             var seatKeys = mk.Keys.Where(k => k.StartsWith(key + "_S")).OrderBy(k => int.Parse(k.Substring(key.Length + 2))).ToList();
             if (seatKeys.Count > 0) foreach (var sk in seatKeys) ct.seatPoints.Add(Point(t, sk.Substring(3), F(mk[sk].position)));
@@ -162,6 +167,7 @@ public static class CafeSceneBuilder
             ct.accessible = ct.wheelchairPoints.Count > 0;
             sim.tables.Add(ct);
         }
+        sim.tables = sim.tables.OrderBy(x => int.Parse(x.id.Substring(1))).ToList();
         if (sim.tables.Count == 0)
             for (int i = 0; i < 6; i++)
             {
