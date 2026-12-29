@@ -65,3 +65,23 @@ def test_frozen_cameras_say_nothing():
     tv = _vision()
     _run(tv, "Occupied", 1000, 6, [])                             # the window closes right after they sat down
     assert [c for i in range(60) for c in tv.decide({"T1": "Occupied"}, now=1006 + i)] == []
+
+
+def test_a_spill_the_scene_does_not_have_is_ignored():
+    puddle = GUEST + [{"name": "spill", "conf": 0.8, "bbox": [0.4, 0.4, 0.6, 0.6]}]
+    tv, scene = _vision(), {"state": "Occupied", "now": 1000}
+    tv.scene = lambda: {"T1": (scene["state"], 1, scene["now"])}
+
+    def run(start, seconds):
+        out = []
+        for i in range(seconds):
+            scene["now"] = start + i
+            out += _run(tv, "Occupied", start + i, 1, puddle)
+        return out
+    assert run(1000, 30) == []                                    # the camera alone is wrong
+    scene["state"] = "Spill Alert"
+    assert run(1030, 3)[0][1] == "Spill Alert"                    # a real one is still caught
+    scene["state"] = "Occupied"
+    assert run(1033, 20) == []                                    # cleaned: no second alert from old pictures
+    tv = _vision()                                                # no 3D café connected: the camera decides alone
+    assert _run(tv, "Occupied", 1000, 10, puddle)[0][1] == "Spill Alert"

@@ -183,7 +183,10 @@ class TableVision:
                             "bag": things["bag"], "spill": sum(1 for x in oq if x["spill"]) * 2 > len(oq) if oq else False,
                             "ts": newest}
             spill_votes = sum(1 for x in oq if x["spill"])
-            if state not in ("Spill Alert", None) and len(oq) >= c["vote_frames"] and spill_votes * 2 > len(oq):
+            # the 3D café knows every puddle it drew: one it does not have is a wrong detection, or old pictures of one
+            # that was just cleaned (believing it made Unity draw a new puddle, again and again)
+            no_spill = bool(sc and now - sc[2] <= 15 and sc[0] != "Spill Alert")
+            if state not in ("Spill Alert", None) and not no_spill and len(oq) >= c["vote_frames"] and spill_votes * 2 > len(oq):
                 changes.append((t, "Spill Alert", cust, {"reason": "spill_seen"}))     # the camera sees a puddle
                 continue
             if state in LOCKED or state is None:
