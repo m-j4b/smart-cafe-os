@@ -69,13 +69,45 @@ EXTRA_GIVES = {"syrup_caramel": "caramel", "caramel_sauce": "caramel", "syrup_va
                "ice_cream": "vanilla"}
 
 
+NOT_WORDS = {"بدون", "بلا", "غير", "مش", "without", "no", "not"}
+NOT_PAIRS = {("ما", "بدي"), ("ما", "بحب"), ("من", "غير"), ("ما", "فيه"), ("ما", "فيها"), ("don't", "want"), ("dont", "want")}
+FILLERS = {"اي", "أي", "اشي", "إشي", "شي", "فيه", "فيها", "في", "any", "with", "و", "ولا", "او", "أو", "or", "and"}
+
+
+def _negated(t):
+    """What the guest does NOT want: "بدون قهوة", "ما بدي إشي فيه شوكولاتة" -> ({"coffee"}, the text without it,
+    the single words that followed a "no", e.g. a product name: "ما بدي لاتيه")."""
+    words, out, drop, after = t.split(), set(), set(), []
+    for i, w in enumerate(words):
+        k = i + 2 if tuple(words[i:i + 2]) in NOT_PAIRS else i + 1 if w in NOT_WORDS else None
+        if k is None:
+            continue
+        first = True
+        while k < len(words):
+            if words[k] in FILLERS:
+                k += 1
+                continue
+            hit = {val for rx, kind, val in LEX if kind == "want" and re.search(rx, words[k])}
+            if first:
+                after.append(words[k])
+            if not hit:
+                break
+            if not re.search("كافيين|caffeine", words[k]):      # no caffeine is not "no coffee": decaf is fine
+                out |= hit
+            drop.add(k)
+            first = False
+            k += 1
+    return out, " ".join(w for i, w in enumerate(words) if i not in drop), after
+
+
 def understand(text):
     t = (text or "").lower()
     q = {"want": set(), "cat": set(), "temp": set(), "pref": set(), "avoid": set()}
+    q["without"], wanted, _ = _negated(t)
     for rx, allergen in AVOID:
         if re.search(rx, t):
             q["avoid"].add(allergen)
-    t_clean = t
+    t_clean = wanted
     for rx, _ in AVOID:
         t_clean = re.sub(rx, " ", t_clean)
     for rx, kind, val in LEX:
@@ -91,14 +123,77 @@ def _text(m):
                                                   "category_en", "category_ar")).lower()
 
 
-def suggest(text, menu, options, blocked=(), popular=None, limit=4, price_line=None):
-    """-> (query, [{item_code, name_ar, price_jod, reason_ar, mods:[...]}])"""
+def _rejected(text, menu):
+    """Products the guest turns down: "ما بدي لاتيه", "غير اللاتيه", "ليش مقترحلي لاتيه؟"."""
+    parts = _negated((text or "").lower())[2] + re.findall(r"(?:ليش|لماذا|why)\s+([^.،,؟?]{1,60})", (text or "").lower())
+    return {i["item_code"] for p in parts for i in menu_match.find(p, menu)["items"]}
+
+
+def _has(m, wants):
+    txt = " ".join(str(m.get(k) or "") for k in ("name_en", "name_ar", "main_ingredients_en", "main_ingredients_ar")).lower()
+    return any(k in txt for w in wants for k in WANT_WORDS[w])
+
+
+def allowed(m, q, options):
+    """May this item be offered to this guest at all (allergies, "without coffee", vegan, sugar, caffeine)?"""
+    if _has(m, q.get("without") or ()):
+        return False
+    groups = {g["key"]: g for g in (options.get(m["item_code"]) or {}).get("groups", [])}
+    allergens = set(m.get("allergens") or [])
+    milks = [o for o in (groups.get("milk") or {}).get("options", []) if o.get("dairy_free") and o.get("available")
+             and not (set(o.get("allergens_add") or []) & q["avoid"])]
+    bad = allergens & q["avoid"]
+    if bad and not (bad == {"Milk"} and milks):
+        return False
+    if "vegan" in q["pref"] and "Vegan" not in (m.get("dietary_tags") or []) and not (milks and allergens <= {"Milk"}):
+        return False
+    if "no_sugar" in q["pref"]:
+        txt = _text(m)
+        if m.get("category_en") in SWEET_CATS or "chocolate" in txt or "smoothie" in txt or "juice" in txt.split():
+            return False
+    if "no_caffeine" in q["pref"] and m.get("caffeine") == "Yes" and not any(
+            o["id"] == "decaf_shot" for o in (groups.get("extra") or {}).get("options", [])):
+        return False
+    return True
+
+
+def cards_for(codes, q, menu, options, blocked=(), price_line=None, limit=4):
+    """The cards under the reply: exactly the products the reply recommends, adapted to the guest's allergies."""
+    out = []
+    keep = {**q, "want": set(), "cat": set(), "temp": set()}
+    keep["pref"] = q["pref"] & {"no_sugar", "no_caffeine", "vegan"}
+    for code in dict.fromkeys(codes):
+        m = next((x for x in menu if x["item_code"] == code), None)
+        if m and allowed(m, q, options):
+            out += _pick(keep, [m], options, blocked, [code], [], {}, 1, price_line)
+    return out[:limit]
+
+
+def suggest(text, menu, options, blocked=(), popular=None, limit=4, price_line=None, history=()):
+    """-> (query, [{item_code, name_ar, price_jod, reason_ar, mods:[...]}])
+    history: what the guest wrote before in this chat; an allergy or a "without coffee" said there still counts."""
     q = understand(text)
+    rejected = _rejected(text, menu)
     # the guest named products ("بدي لاتيه"): answer about those, not about the most popular ones
-    named = [i["item_code"] for i in menu_match.find(text, menu)["items"]]
+    named = [i["item_code"] for i in menu_match.find(text, menu)["items"] if i["item_code"] not in rejected]
+    for old in history:
+        o = understand(old)
+        q["avoid"] |= o["avoid"]
+        q["without"] |= o["without"] - q["want"]
+        if not named:
+            rejected |= _rejected(old, menu)
+    if named:                                   # asking for a latte by name takes back an earlier "without coffee"
+        q["without"] = understand(text)["without"]
+    menu = [m for m in menu if m["item_code"] not in rejected and not _has(m, q["without"])]
+    return q, _pick(q, menu, options, blocked, named, named, popular, limit, price_line)
+
+
+def _pick(q, menu, options, blocked, named, asked, popular, limit, price_line):
+    """Scores the menu for the query and returns the best cards."""
     gone = [m for m in menu if m["item_code"] in named and (m.get("stock_status") == "OUT" or m["item_code"] in blocked)]
     left = [c for c in named if c not in [m["item_code"] for m in gone]]
-    q["sold_out"] = {m.get("name_ar") or m["name_en"] for m in gone}
+    if asked:
+        q["sold_out"] = {m.get("name_ar") or m["name_en"] for m in gone}
     near = {m.get("category_en") for m in gone}
     popular = popular or {}
     out = []
@@ -210,7 +305,7 @@ def suggest(text, menu, options, blocked=(), popular=None, limit=4, price_line=N
                     o["price_jod"] = price_line(by[o["item_code"]], o["mods"])["unit_price"]
                 except ValueError:
                     o["mods"] = []
-    return q, out
+    return out
 
 
 def _why_default(m):
@@ -234,6 +329,8 @@ def own_reply(q, items):
         head += "هدول أكثر إشي بطلبوه الناس عنا هالوقت:"
     lines = [f"• {i['name_ar']} ({i['price_jod']:.2f} د.أ)" + (f": {i['reason_ar']}" if i["reason_ar"] else "") for i in items]
     tail = []
+    if q.get("without"):
+        tail.append("✓ وكلها بدون " + " وبدون ".join(WANT_AR[w][2:] for w in sorted(q["without"])) + ".")
     if q["avoid"]:
         tail.append("✓ استبعدت كل إشي فيه " + "، ".join(AR_ALLERGEN.get(a, a) for a in q["avoid"]) + ".")
     return "\n".join([head] + lines + tail + ["اضغط «أضف» وبتقدر تعدّل التفاصيل قبل ما تأكد."])
@@ -285,12 +382,39 @@ CHAT_SYSTEM = ("إنت مساعد منيو ودود بكافيه بالأردن�
                "إذا السؤال عن الكافيه (دوام، حجز، واي فاي...) جاوب من «معلومات_الكافيه». "
                "إذا في أصناف بـ«طلبها_وهي_نافدة» احكيله إنها نافدة هلأ واقترح من «المقترح». "
                "إذا ما في إشي بيناسب قول هيك بلطف واقترح بديل قريب. لا تكتب قوائم طويلة: جملة أو جملتين وبالكثير 3 أصناف. "
-               "بطاقات الأصناف المقترحة بتطلع للزبون تحت ردك مع زر «أضف»، فلا تعيد كل التفاصيل.")
+               "إذا الزبون بيعترض أو بيقول ما بدي إشي معيّن، لا تقترحه مرة ثانية. "
+               "بطاقات الأصناف اللي بتقترحها بتطلع للزبون تحت ردك مع زر «أضف»، فلا تعيد كل التفاصيل، بس لازم تذكر اسم كل صنف بتقترحه. "
+               "بآخر الرد دايماً حط سطر لحاله بهالشكل: [[اسم الصنف|اسم الصنف]] وفيه بس الأصناف اللي اقترحتها بردك، "
+               "بنفس أسمائها بالمنيو حرفياً، بدون أي صنف رفضه الزبون أو نافد. إذا ما اقترحت إشي اكتب [[]].")
+TAG = re.compile(r"\[\[(.*?)(?:\]\]|\]?$)", re.S)
+
+
+def read_reply(reply, menu):
+    """The model's answer -> (the text for the guest, the item codes it recommends; None = it did not say)."""
+    tags = TAG.findall(reply)
+    text = TAG.sub("", reply).strip()
+    exact = {" ".join(menu_match.norm(m[k])): m["item_code"] for m in menu for k in ("name_en", "name_ar") if m.get(k)}
+    codes = []
+    for name in re.split(r"[|\n]", "|".join(tags)):
+        code = exact.get(" ".join(menu_match.norm(name)))
+        codes += [code] if code else [i["item_code"] for i in menu_match.find(name, menu)["items"]]
+    words = menu_match.norm(text)
+    said = [m["item_code"] for m in menu if m["item_code"] in codes and any(
+        menu_match._locate(words, menu_match.norm(n)) for n in [m.get("name_ar"), m.get("name_en"),
+                                                                *menu_match.ALIASES.get(m["item_code"], [])] if menu_match.norm(n))]
+    codes = [c for c in codes if c in said] or codes      # the closing line lists more than the sentence says
+    if not codes and tags and not "".join(tags).strip():
+        return text, []                         # it says it recommends nothing
+    if not codes:                               # no usable line: read the names in the sentence itself
+        plain = re.sub(r"(?:ال|بال|لل)?كافيه(?!\s+(?:موكا|لاتيه))", " ", text)       # "نورت الكافيه" is not a café mocha
+        codes = [i["item_code"] for i in menu_match.find(plain, menu)["items"]]
+    return text, codes or None
 
 
 def llm_reply(message, items, q, facts=None, history=None, menu_brief=None):
     ctx = json.dumps({"المقترح": [{k: i[k] for k in ("name_ar", "price_jod", "reason_ar")} for i in items],
-                      "حساسية_الزبون": sorted(q["avoid"]),
+                      "حساسية_الزبون": [AR_ALLERGEN.get(a, a) for a in sorted(q["avoid"])],
+                      "ما_بده_فيها": [WANT_AR[w] for w in sorted(q.get("without") or [])],
                       "طلبها_وهي_نافدة": sorted(q.get("sold_out") or []),
                       "المنيو_المتوفر": (menu_brief or [])[:70],
                       "معلومات_الكافيه": [f["ar"] for f in (facts or [])],

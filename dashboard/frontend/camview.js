@@ -119,7 +119,13 @@ window.CamView = (() => {
     function pick(alias) { S.alias = alias; sub(); send({ type: "switch_camera", alias }); }
 
     el.addEventListener("click", (e) => {
-      if (e.target.closest(".cv-start")) { window.SimDock?.start(); e.target.textContent = "⏳ عم تحمّل المحاكاة…"; return; }
+      if (e.target.closest(".cv-start")) {
+        const b = e.target, label = b.textContent; b.textContent = "⏳ عم تحمّل المحاكاة…";
+        Promise.resolve(window.SimDock?.start()).then((ok) => {        // false: the café is already open in its own window
+          if (ok === false) { b.textContent = "الكافيه مفتوح بنافذته، خلّيها ظاهرة عالشاشة"; setTimeout(() => { b.textContent = label; }, 6000); }
+        });
+        return;
+      }
       const g = e.target.closest("[data-g]"), a = e.target.closest("[data-a]");
       if (a) return pick(a.dataset.a);
       if (g) {

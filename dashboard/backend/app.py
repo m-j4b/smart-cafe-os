@@ -369,19 +369,32 @@ def qr_chat(body: MenuChat):
     hist = [{"من": "الزبون" if h.who == "me" else "المساعد", "النص": h.text[:300]} for h in body.history[-8:]]
     talk = menu_chat.small_talk(body.message)
     fact = cafe_info.answer(body.message)
-    q, items = menu_chat.suggest(body.message, menu, modifiers.menu_options(menu), blocked, popular,
-                                 price_line=modifiers.price_line)
-    menu_ask = any(q[k] for k in ("want", "cat", "temp", "avoid", "pref", "sold_out") if k in q) \
-        or bool(menu_match.find(body.message, menu)["items"])
+    opts = modifiers.menu_options(menu)
+    q, items = menu_chat.suggest(body.message, menu, opts, blocked, popular, price_line=modifiers.price_line,
+                                 history=[h.text for h in body.history[-8:] if h.who == "me"])
+    now = menu_chat.understand(body.message)       # this message alone, without what was said before
+    menu_ask = any(now.values()) or bool(q.get("sold_out")) or bool(menu_match.find(body.message, menu)["items"])
     brief = [f"{m.get('name_ar') or m['name_en']} ({float(m.get('price_jod') or 0):.2f})" for m in menu
-             if m.get("stock_qty", 0) >= 1 and m["item_code"] not in blocked and not str(m["item_code"]).startswith("water_")]
+             if m.get("stock_qty", 0) >= 1 and m["item_code"] not in blocked and not str(m["item_code"]).startswith("water_")
+             and menu_chat.allowed(m, q, opts)]
+
+    def answer(raw, shown):
+        """The cards follow the text: exactly the products the reply recommends."""
+        text, codes = menu_chat.read_reply(raw, menu)
+        if codes is not None:
+            shown = menu_chat.cards_for(codes, q, menu, opts, blocked, modifiers.price_line)
+        return text, shown
     if fact and not menu_ask:                      # a question about the café itself (hours, peak, wifi, booking...)
         reply = menu_chat.llm_info(body.message, fact, cafe_info.facts()) or fact["ar"]
         return {"reply": reply, "items": [], "understood": {"cafe_info": [fact["key"]]}}
     if talk and not menu_ask:                      # hello / thanks / who are you: talk, do not push items
-        reply = menu_chat.llm_reply(body.message, [], q, cafe_info.facts(), hist, brief) or menu_chat.SMALL_AR[talk]
-        return {"reply": reply, "items": [], "understood": {"talk": [talk]}}
-    reply = menu_chat.llm_reply(body.message, items, q, cafe_info.facts(), hist, brief) or menu_chat.own_reply(q, items)
+        raw = menu_chat.llm_reply(body.message, [], q, cafe_info.facts(), hist, brief)
+        reply, items = answer(raw, []) if raw else ("", [])
+        return {"reply": reply or menu_chat.SMALL_AR[talk], "items": items, "understood": {"talk": [talk]}}
+    raw = menu_chat.llm_reply(body.message, items, q, cafe_info.facts(), hist, brief)
+    reply, shown = answer(raw, items) if raw else ("", items)
+    items = shown if reply else items
+    reply = reply or menu_chat.own_reply(q, items)
     return {"reply": reply, "items": items, "understood": {k: sorted(v) for k, v in q.items() if v}}
 
 
